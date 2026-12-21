@@ -20,11 +20,10 @@ READY_TIMEOUT=30
 # route:expected-status. Protected routes must NOT return 200 to an anonymous
 # request - that would mean the guard is missing. Accept only a redirect.
 ROUTES=(
-  # "/" is the landing page for anonymous visitors, and a redirect to /vault
-  # for anyone signed in. Smoke runs anonymous, so 200 is the healthy answer -
-  # a redirect here would mean the landing page stopped rendering.
-  "/:200"
-  "/signup:200"
+  # "/" is only a router: /login when signed out, /vault when signed in.
+  # passio has one account and no sign-up, so /signup must not exist.
+  "/:307,302"
+  "/signup:404"
   "/login:200"
   "/unlock:307,302"
   "/vault:307,302"

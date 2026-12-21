@@ -566,3 +566,26 @@ just grey. Three changes, in order of how much each did:
    are set as large numerals in the cipher face rather than a text grid, and the dial
    finally appears at 26rem in the footer at 5% opacity - the brand's best asset had
    been used at 28px and nowhere else.
+
+## 2026-12-21: passio is Philip's own, not a product
+
+Philip decided nimbus, passio, revio and snek are his alone, not products for sale. For
+passio that means no landing page and no sign-up. The landing page above, `/signup`,
+`REGISTRATION_OPEN`, the first-account gate and `account.status` are all removed, and `/`
+is only a router to `/login` or `/vault`. Plan: `docs/plans/2026-12-21-private-passio.md`.
+
+- **Sign-up is off in Better Auth itself** (`disableSignUp`), not just by deleting the
+  page. Better Auth mounts a public `/api/auth/sign-up/email` route of its own, and with
+  the dev database empty it accepted a complete request before this change. The user
+  create hook went with it: its two jobs were the gate and hashing a new account's
+  recovery verifier, and no account is created any more.
+- **The vault key fields are `input: false`.** They were `input: true` only so sign-up
+  could send them, but the flag also opened Better Auth's `/update-user` route to them.
+  A test proved it: a session token alone replaced the protected vault key, the recovery
+  wrapping and the recovery verifier, which a stolen session could use to lock the owner
+  out for good. They now change only through tRPC, behind the master password or the
+  recovery key. Both behaviours are pinned in `public-routes.test.ts`.
+- **No schema change.** The unused `invite` table stays; dropping it is a schema change
+  this work does not need.
+- **A fresh database cannot create an account.** Deliberate: sign-in moves to "Sign in
+  with admin" next, and the master password keeps unlocking the vault.

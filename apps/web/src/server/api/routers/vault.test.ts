@@ -156,34 +156,6 @@ describe("vault.getKeys", () => {
   });
 });
 
-describe("account.status", () => {
-  it("reports registration closed once an account exists", async () => {
-    await seedUser(USER_A);
-
-    expect(await callerFor(null).account.status()).toEqual({
-      registrationOpen: false,
-    });
-  });
-
-  // The "registration is open" branch is deliberately NOT covered here.
-  //
-  // It is only true when the WHOLE user table is empty, and five test files
-  // seed and delete rows in one shared database, so no test can hold that
-  // precondition. Two attempts to assert it were flaky, and a third - emptying
-  // the table inside a rolled-back transaction - would have taken a table-wide
-  // lock in a database other tests are using. The closed branch below is
-  // deterministic: any row at all means closed, so concurrent rows only
-  // reinforce it.
-
-  it("is visible to an authenticated caller too", async () => {
-    await seedUser(USER_A);
-
-    expect(await callerFor(USER_A).account.status()).toEqual({
-      registrationOpen: false,
-    });
-  });
-});
-
 describe("test hygiene", () => {
   it("leaves no seeded rows behind", async () => {
     const rows = await db
