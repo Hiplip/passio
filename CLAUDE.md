@@ -81,12 +81,6 @@ short version:
   because a class name built from a variable is exactly what Tailwind cannot see.
 - **Three shapes, three meanings.** A circle is an identity, a stadium is a filter
   state, a rounded rectangle is an action.
-- **`--pitch` is ink used as a GROUND, and it does not invert.** Unlike `--primary`,
-  which flips to porcelain in dark mode so the primary action stays the highest-contrast
-  thing on screen, `--pitch` stays dark in both themes and goes deeper than the page
-  ground in dark mode. It exists for the landing page's two dark bands: a section that
-  flipped to porcelain in dark mode would be a hole in the page rather than a landmark
-  in it. Do not use it for type or for chrome.
 - Custom classes `.secret`, `.wordmark` and `.rows` are author CSS in
   `@layer components`, so they survive purge without appearing in any source file.
 
@@ -241,8 +235,8 @@ it hangs forever.
 - **The DB tests assume exclusive access to that database.** `vitest.config.ts` splits the
   suite into two projects: `unit` (in-memory, files in parallel) and `db` (single fork, one
   file at a time). That ordering holds *within* one vitest run. It does NOT hold across two
-  vitest runs at once - `account.status` answers "does any user exist?", so a second process
-  seeding rows makes it fail. Run `pnpm test` on its own; never alongside another test run.
+  vitest runs at once - both seed and delete the same fixture ids, so a second process
+  removes rows the first is asserting on. Run `pnpm test` on its own; never alongside another test run.
   `pnpm vitest run --project unit` is safe to run at any time.
 
 ### Browser extension (`apps/extension/`)
@@ -356,10 +350,22 @@ after an interaction, open them and read the exception before changing any CSS.
 
 ### Smoke routes
 
-Phase 1: `/`, `/signup`, `/login` expect **200**; `/unlock`, `/vault` expect a **redirect
-(307/302)** because they are protected — a protected route returning 200 to an anonymous request
-means the guard is missing. Each later phase appends its own routes.
+`/login` and `/recover` expect **200**; `/unlock`, `/vault` and `/settings/*` expect a
+**redirect (307/302)** because they are protected — a protected route returning 200 to an
+anonymous request means the guard is missing. `/` also expects a redirect (it is only a
+router to `/login` or `/vault`), and `/signup` expects **404**.
 
 **What the smoke check does not catch:** a route can return 200 and still render a blank page from
 a hydration error, and an auth redirect loop looks healthy at the status-code level. It proves the
 app boots and the routes are wired, nothing more. Assertions about content belong in Vitest.
+
+### One account, no sign-up
+
+passio is Philip's own password manager, not a product: one account, no landing page,
+no sign-up. Sign-up is off at the source (`emailAndPassword.disableSignUp`), because
+Better Auth mounts its own public `/api/auth/sign-up/email` route whatever pages exist.
+The vault key fields are `input: false`, so no Better Auth route can write them:
+`/update-user` needs only a session, and it used to accept them. Both are pinned by
+`apps/web/src/server/better-auth/public-routes.test.ts`, which sends the real handler a
+request and then reads the database. A fresh database therefore has no way to create an
+account; that is deliberate until sign-in moves to admin.

@@ -1,4 +1,3 @@
-import { accountRouter } from "~/server/api/routers/account";
 import { folderRouter } from "~/server/api/routers/folder";
 import { itemRouter } from "~/server/api/routers/item";
 import { recoveryRouter } from "~/server/api/routers/recovery";
@@ -11,7 +10,6 @@ import { createCallerFactory, createTRPCRouter } from "~/server/api/trpc";
  * All routers added in /api/routers should be manually added here.
  */
 export const appRouter = createTRPCRouter({
-  account: accountRouter,
   folder: folderRouter,
   item: itemRouter,
   recovery: recoveryRouter,

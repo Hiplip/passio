@@ -1,5 +1,8 @@
 # passio
 
+Philip's personal password manager. It has one account, his, and no sign-up; the
+code is public so anyone can read how it keeps a vault private.
+
 A zero-knowledge password manager: a web app and a Chrome extension. Your vault is
 encrypted and decrypted on your device. The server only ever stores ciphertext and
 never sees your master password.
@@ -13,7 +16,8 @@ never sees your master password.
 - Vault health (weak, reused, old, sent over http) and opt-in breach checking with
   k-anonymity, so your passwords never leave your device
 - Chrome extension with inline suggestions and login, card and identity autofill
-- A recovery key, shown once at signup, as the only way back in without the master password
+- A recovery key, shown once when the account was made, as the only way back in without
+  the master password
 
 ## How the encryption works
 
@@ -61,8 +65,8 @@ pnpm db:push
 pnpm dev
 ```
 
-Open http://localhost:3000/signup. Registration closes after the first account unless
-`REGISTRATION_OPEN=true` is set.
+There is no sign-up, so sign in at http://localhost:3000/login with an account that
+already exists in that database.
 
 Checks: `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm test`. The tests create and
 delete rows, so point them at a throwaway database, never one holding a real vault.

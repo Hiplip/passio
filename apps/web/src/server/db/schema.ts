@@ -155,9 +155,9 @@ export const folderRelations = relations(folder, ({ one }) => ({
 }));
 
 /**
- * Schema groundwork for a future multi-user direction. Nothing at MVP reads or
- * writes this. There is no invite UI and no redemption flow: registration is
- * simply closed once any account exists. Do not build an invite flow.
+ * Schema groundwork for a multi-user direction that was dropped. Nothing reads
+ * or writes this: passio has one account and no sign-up. Do not build an
+ * invite flow.
  */
 export const invite = pgTable("invite", {
   id: uuid("id").primaryKey().defaultRandom(),

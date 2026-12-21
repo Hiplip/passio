@@ -57,9 +57,8 @@ export default defineConfig({
     // run, which looked like a data race and was really memory pressure.
     maxWorkers: 1,
     //
-    // Five server test files seed and delete rows in ONE shared Neon branch,
-    // and account.status answers a question about the whole table - so any
-    // overlap makes it read one state and assert against another. Setting this
+    // The server test files seed and delete rows in ONE shared Neon branch, and
+    // the fixture hooks were tuned against one file at a time. Setting this
     // per-project was silently ignored; only the root option is honoured.
     // It costs about a minute a run, which is worth a gate that means something.
     fileParallelism: false,
@@ -85,11 +84,10 @@ export default defineConfig({
         },
       },
       {
-        // The server tests share one real Neon database, and some of them
-        // assert on table-wide state (`account.status` answers "does any user
-        // exist?"). Two such files running at once is a race, not a test, so
-        // one worker runs them one file at a time. The scope is deliberate:
-        // serialising the whole suite instead costs about a minute a run.
+        // The server tests share one real Neon database, seeding and deleting
+        // rows in it, so one worker runs them one file at a time. The scope is
+        // deliberate: serialising the whole suite instead costs about a minute
+        // a run.
         extends: true,
         test: {
           name: "db",
