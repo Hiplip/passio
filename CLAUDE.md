@@ -119,6 +119,11 @@ so a pill cannot mean different things in the two windows.
   would have broken anyone consuming the package alone.
 - **Vercel's Root Directory must be `apps/web`**, with "Include source files outside of
   the Root Directory" enabled so the workspace packages resolve.
+- **Production lives at `https://passio.philipang.com`.** The extension hard-codes it
+  twice, `API_BASE` in `apps/extension/src/api.ts` and `host_permissions` in
+  `wxt.config.ts`, and `manifest.test.ts` fails if they differ. The server takes it from
+  `VERCEL_PROJECT_PRODUCTION_URL` (the shortest production custom domain), so adding a
+  shorter custom domain on Vercel would silently move Better Auth's base URL.
 - Crypto (trust-critical): `packages/crypto/src/*` — imports only `hash-wasm` + WebCrypto.
   Includes the Argon2id Web Worker under `src/worker/`.
 - Shared vault logic: `packages/core/src/*` — item schema, TOTP, generator, filter,

@@ -10,9 +10,10 @@ import { db } from "~/server/db";
 /**
  * Where this instance answers.
  *
- * Locally that comes from BETTER_AUTH_URL. On Vercel the production domain is
- * not known until the project's first deploy, so fall back to the value Vercel
- * injects rather than requiring a URL that does not exist yet.
+ * Locally that comes from BETTER_AUTH_URL. On Vercel it is the value Vercel
+ * injects on each deploy: the shortest production custom domain, which is
+ * passio.philipang.com. Previews get the same value, so they too accept only
+ * that origin (plus the extension's) on cookie-carrying requests.
  */
 function resolveBaseURL(): string {
   if (env.BETTER_AUTH_URL) return env.BETTER_AUTH_URL;
