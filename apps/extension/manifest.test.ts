@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
+import { API_BASE } from "./src/api";
+
 /**
  * Asserts the GENERATED manifest, not the config that produces it.
  *
@@ -54,9 +56,13 @@ describe("generated manifest", () => {
   });
 
   it("reaches exactly one origin, and it is the api", () => {
-    expect(manifest.host_permissions).toEqual([
-      "https://passio-hiplip.vercel.app/*",
-    ]);
+    expect(manifest.host_permissions).toEqual(["https://passio.philipang.com/*"]);
+  });
+
+  it("is allowed to reach the origin the api client calls", () => {
+    // Two literals for one address: the client's base and the manifest's
+    // grant. If they drift, every request fails CORS and nothing says why.
+    expect(manifest.host_permissions).toEqual([`${API_BASE}/*`]);
   });
 
   it("offers broad access as an opt-in, never a standing grant", () => {

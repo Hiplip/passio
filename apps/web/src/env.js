@@ -8,9 +8,9 @@ export const env = createEnv({
    */
   server: {
     BETTER_AUTH_SECRET: z.string().min(1),
-    // Optional: on Vercel it falls back to the production domain Vercel injects,
-    // which avoids a chicken-and-egg where the build needs a URL that only
-    // exists after the first deploy. Set it explicitly for local development.
+    // Optional: on Vercel it falls back to VERCEL_PROJECT_PRODUCTION_URL, which
+    // Vercel sets on every deploy to the shortest production custom domain:
+    // passio.philipang.com. Set it explicitly for local development.
     BETTER_AUTH_URL: z.string().url().optional(),
     VERCEL_PROJECT_PRODUCTION_URL: z.string().optional(),
     DATABASE_URL: z.string().url(),

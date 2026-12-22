@@ -589,3 +589,22 @@ is only a router to `/login` or `/vault`. Plan: `docs/plans/2026-12-21-private-p
   this work does not need.
 - **A fresh database cannot create an account.** Deliberate: sign-in moves to "Sign in
   with admin" next, and the master password keeps unlocking the vault.
+
+## 2026-12-22: passio moves to passio.philipang.com
+
+The web app and the extension now use `https://passio.philipang.com`. Plan:
+`docs/plans/2026-12-22-passio-domain.md`.
+
+- **The extension's API base and host permission moved together**, and a test now pins
+  the permission to exactly `${API_BASE}/*`, so the two literals cannot drift.
+- **The server needs no code change.** Better Auth's `baseURL` already comes from
+  `VERCEL_PROJECT_PRODUCTION_URL`, which Vercel sets per deploy to the shortest production
+  custom domain. Pinning the domain as a constant was considered and left out: it would
+  only repeat what Vercel already provides.
+- **CORS and `trustedOrigins` are untouched.** They name the pinned extension origin, never
+  a web host, and the extension authenticates with a bearer token, so cookie SameSite
+  rules never reach it. The web app's cookie is host only, so the web app needs one fresh
+  sign in on the new domain.
+- **The old `vercel.app` addresses redirect only after the new extension build is loaded.**
+  An old build's request carries `Authorization`, so it is preflighted; a preflight cannot
+  follow a redirect, and fetch drops `Authorization` across origins anyway.
