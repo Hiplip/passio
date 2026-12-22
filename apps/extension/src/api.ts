@@ -8,13 +8,14 @@ import type { AppRouter } from "@web/server/api/root";
 /** The one address the extension talks to. The manifest grants exactly this origin. */
 export const API_BASE = "https://passio.philipang.com";
 
-export function createApi(token: string) {
+/** Without a token only `extension.signIn` answers. */
+export function createApi(token: string | null) {
   return createTRPCClient<AppRouter>({
     links: [
       httpBatchLink({
         url: `${API_BASE}/api/trpc`,
         transformer: SuperJSON,
-        headers: () => ({ authorization: `Bearer ${token}` }),
+        headers: () => (token ? { authorization: `Bearer ${token}` } : {}),
       }),
     ],
   });

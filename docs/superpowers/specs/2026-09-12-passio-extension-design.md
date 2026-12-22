@@ -111,6 +111,7 @@ exactly, and "minimal" is not a testable word.
 | `storage` | Session token and auto-lock preference | Extension-internal |
 | `alarms` | Auto-lock that survives worker eviction | Extension-internal |
 | `idle` | Lock the vault when the system locks | Idle state only |
+| `identity` | Open admin's sign-in window and receive its answer (2026-12-22) | Only the window it opens |
 | `activeTab` | Touch the current tab, on click | One tab, after a click |
 | `scripting` | Inject the fill function | Gated by `activeTab` |
 | `tabs` | Read the active tab's URL for the badge | **Reads all tab URLs** |

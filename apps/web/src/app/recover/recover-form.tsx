@@ -8,6 +8,7 @@ import { Alert, AlertDescription } from "@passio/ui/alert";
 import { Button } from "@passio/ui/button";
 import { CipherReadout } from "@passio/ui/cipher-readout";
 import { Field } from "@passio/ui/field";
+import { errorCode } from "@passio/core/api-error";
 import { buildRecoveryPayload } from "~/lib/auth/recovery";
 import { api } from "~/trpc/react";
 
@@ -15,10 +16,9 @@ const MIN_MASTER_PASSWORD = 10;
 
 export function RecoverForm() {
   const router = useRouter();
-  const utils = api.useUtils();
+  const { client } = api.useUtils();
   const recover = api.recovery.recover.useMutation();
 
-  const [email, setEmail] = useState("");
   const [recoveryKey, setRecoveryKey] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -29,7 +29,6 @@ export function RecoverForm() {
 
   const mismatch = confirm.length > 0 && password !== confirm;
   const canSubmit =
-    email.length > 0 &&
     recoveryKey.trim().length > 0 &&
     password.length >= MIN_MASTER_PASSWORD &&
     password === confirm &&
@@ -43,12 +42,12 @@ export function RecoverForm() {
     setError(null);
 
     try {
-      const { recoveryWrappedVaultKey } = await utils.recovery.getWrappedKey.fetch({
-        email,
-      });
+      const [{ email }, { recoveryWrappedVaultKey }] = await Promise.all([
+        client.vault.unlockSalt.query(),
+        client.recovery.getWrappedKey.query(),
+      ]);
 
-      // Throws here, locally, if the recovery key is wrong - the decoy returned
-      // for an unknown email fails at exactly the same point.
+      // Throws here, locally, if the recovery key is wrong.
       const payload = await buildRecoveryPayload({
         email,
         recoveryDisplay: recoveryKey,
@@ -59,9 +58,16 @@ export function RecoverForm() {
       const { newRecoveryDisplay, ...body } = payload;
       await recover.mutateAsync(body);
       setNewRecoveryKey(newRecoveryDisplay);
-    } catch {
+    } catch (caught) {
+      const code = errorCode(caught);
+      if (code === "UNAUTHORIZED") {
+        router.push("/login");
+        return;
+      }
       setError(
-        "That email and recovery key do not match an account, or the recovery key is mistyped.",
+        code === "TOO_MANY_REQUESTS"
+          ? "Too many tries. Wait 15 minutes, then try again."
+          : "That recovery key did not open this vault. Check it for a typo, and check your connection.",
       );
     } finally {
       setBusy(false);
@@ -80,7 +86,7 @@ export function RecoverForm() {
         </div>
 
         <div className="grid gap-5">
-          <RecoveryKit recoveryKey={newRecoveryKey} email={email} />
+          <RecoveryKit recoveryKey={newRecoveryKey} />
 
           <label className="flex items-start gap-3 text-sm print:hidden">
             <input
@@ -98,7 +104,7 @@ export function RecoverForm() {
             onClick={() => router.push("/login")}
             className="w-full print:hidden"
           >
-            Sign in with my new password
+            Sign in again
           </Button>
         </div>
       </div>
@@ -115,15 +121,6 @@ export function RecoverForm() {
       </div>
 
       <form onSubmit={(e) => void submit(e)} className="grid gap-5">
-
-      <Field
-        label="Email"
-        type="email"
-        autoComplete="username"
-        value={email}
-        onChange={(e) => setEmail(e.target.value)}
-        required
-      />
 
       <Field
         label="Recovery key"

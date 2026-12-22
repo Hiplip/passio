@@ -16,7 +16,6 @@ describe("parseRequest", () => {
       target: "offscreen",
       via: "background",
       kind: "unlock",
-      email: "a@b.co",
       password: "hunter2hunter2",
     };
     expect(parseRequest(req)).toEqual(req);
@@ -69,10 +68,10 @@ describe("parseRequest", () => {
     })).toBeNull();
   });
 
-  it("rejects an unlock with a malformed email", () => {
+  it("rejects an unlock with no password", () => {
     expect(parseRequest({
       target: "offscreen", via: "background", kind: "unlock",
-      email: "nope", password: "x",
+      password: "",
     })).toBeNull();
   });
 
@@ -93,19 +92,18 @@ describe("parseRequest", () => {
 });
 
 describe("parseBackgroundRequest", () => {
-  it("accepts the three token operations", () => {
+  it("accepts the token operations and the sign-in", () => {
     expect(parseBackgroundRequest({ target: "background", kind: "tokenRead" }))
       .not.toBeNull();
-    expect(parseBackgroundRequest({
-      target: "background", kind: "tokenWrite", token: "T",
-    })).not.toBeNull();
+    expect(parseBackgroundRequest({ target: "background", kind: "signIn" }))
+      .not.toBeNull();
     expect(parseBackgroundRequest({ target: "background", kind: "tokenClear" }))
       .not.toBeNull();
   });
 
-  it("rejects an empty token", () => {
+  it("lets no page write a token: only the worker's own sign-in does", () => {
     expect(parseBackgroundRequest({
-      target: "background", kind: "tokenWrite", token: "",
+      target: "background", kind: "tokenWrite", token: "T",
     })).toBeNull();
   });
 

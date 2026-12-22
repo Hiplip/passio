@@ -24,7 +24,6 @@ const requestSchema = z.discriminatedUnion("kind", [
     target: z.literal("offscreen"),
     via,
     kind: z.literal("unlock"),
-    email: z.string().email(),
     password: z.string().min(1),
   }),
   z.object({ target: z.literal("offscreen"), via, kind: z.literal("lock") }),
@@ -102,7 +101,7 @@ export type Request = z.infer<typeof requestSchema>;
  * only the service worker is allowed to add.
  *
  * Omit must DISTRIBUTE over the union. A plain `Omit<Request, "via">` collapses
- * every variant into their common keys, so `email` and `itemId` disappear and
+ * every variant into their common keys, so `password` and `itemId` disappear and
  * the discriminant stops narrowing.
  */
 type WithoutVia<T> = T extends unknown ? Omit<T, "via"> : never;
@@ -119,19 +118,17 @@ export function forwarded(req: OutboundRequest): Request {
  * `chrome.runtime` is the only extension API an offscreen document has. It
  * cannot touch chrome.storage at all - reading it throws "Cannot read
  * properties of undefined". So the document that holds the vault key asks the
- * service worker to read and write the session token on its behalf.
+ * service worker to read and clear the session token on its behalf.
  *
  * The token is the only thing proxied. The vault key never crosses this
  * boundary, or any other.
  */
 const backgroundRequestSchema = z.discriminatedUnion("kind", [
   z.object({ target: z.literal("background"), kind: z.literal("tokenRead") }),
-  z.object({
-    target: z.literal("background"),
-    kind: z.literal("tokenWrite"),
-    token: z.string().min(1),
-  }),
   z.object({ target: z.literal("background"), kind: z.literal("tokenClear") }),
+  /** Sent by the popup. The worker runs the sign-in because the popup closes as
+   *  soon as admin's window takes the focus. */
+  z.object({ target: z.literal("background"), kind: z.literal("signIn") }),
   /**
    * Sent by the suggestion iframe when someone picks an entry.
    *
@@ -164,8 +161,8 @@ export type BackgroundRequest = z.infer<typeof backgroundRequestSchema>;
 
 export type BackgroundResponse =
   | { ok: true; kind: "tokenRead"; token: string | null }
-  | { ok: true; kind: "tokenWrite" }
   | { ok: true; kind: "tokenClear" }
+  | { ok: true; kind: "signIn" }
   | { ok: true; kind: "inlineFill"; outcome: "filled" | "no-form" }
   | { ok: true; kind: "inlineResize" }
   | { ok: false; error: string };

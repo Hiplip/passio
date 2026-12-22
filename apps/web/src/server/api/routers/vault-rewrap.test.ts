@@ -6,7 +6,8 @@ import { createCaller } from "~/server/api/root";
 import { type createTRPCContext } from "~/server/api/trpc";
 import { auth } from "~/server/better-auth";
 import { db } from "~/server/db";
-import { account, user } from "~/server/db/schema";
+import { account, user, verification } from "~/server/db/schema";
+import { failsOnAccountUpdate } from "~/test/failing-db";
 
 /**
  * Runs against the real dev database. Every row is created here and removed in
@@ -45,9 +46,9 @@ function sessionFor(id: string): Session {
   } as unknown as Session;
 }
 
-function callerFor(id: string | null) {
+function callerFor(id: string | null, database = db) {
   return createCaller({
-    db,
+    db: database,
     session: id ? sessionFor(id) : null,
     headers: new Headers(),
   });
@@ -56,6 +57,7 @@ function callerFor(id: string | null) {
 async function remove(id: string) {
   await db.delete(account).where(eq(account.userId, id));
   await db.delete(user).where(eq(user.id, id));
+  await db.delete(verification).where(eq(verification.id, `unlock-tries:${id}`));
 }
 
 async function seed(id: string) {
@@ -115,6 +117,15 @@ describe("vault.rewrap", () => {
     expect(row?.protectedVaultKey).toBe("v1.new.master");
   });
 
+  it("changes nothing when it fails halfway", async () => {
+    // Half a change would leave no master password that opens the vault.
+    await expect(
+      callerFor(USER_ID, failsOnAccountUpdate(db)).vault.rewrap(validInput),
+    ).rejects.toThrow();
+    const [row] = await db.select().from(user).where(eq(user.id, USER_ID));
+    expect(row?.protectedVaultKey).toBe("v1.old.master");
+  });
+
   it("sets a credential password that verifies against the new auth hash", async () => {
     await callerFor(USER_ID).vault.rewrap(validInput);
 
@@ -144,7 +155,7 @@ describe("vault.rewrap", () => {
       .catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(TRPCError);
-    expect((error as TRPCError).code).toBe("UNAUTHORIZED");
+    expect((error as TRPCError).code).toBe("FORBIDDEN");
 
     const [row] = await db.select().from(user).where(eq(user.id, USER_ID));
     expect(row?.protectedVaultKey).toBe("v1.old.master");

@@ -8,6 +8,13 @@ export const env = createEnv({
    */
   server: {
     BETTER_AUTH_SECRET: z.string().min(1),
+    // Required on a production deploy, so a missing secret stops the build and
+    // the running version stays live. Previews cannot sign in anyway: admin
+    // only sends people back to passio.philipang.com or localhost.
+    ADMIN_CLIENT_SECRET:
+      process.env.VERCEL_ENV === "production"
+        ? z.string().min(1)
+        : z.string().min(1).optional(),
     // Optional: on Vercel it falls back to VERCEL_PROJECT_PRODUCTION_URL, which
     // Vercel sets on every deploy to the shortest production custom domain:
     // passio.philipang.com. Set it explicitly for local development.
@@ -34,6 +41,7 @@ export const env = createEnv({
    */
   runtimeEnv: {
     BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET,
+    ADMIN_CLIENT_SECRET: process.env.ADMIN_CLIENT_SECRET,
     BETTER_AUTH_URL: process.env.BETTER_AUTH_URL,
     VERCEL_PROJECT_PRODUCTION_URL: process.env.VERCEL_PROJECT_PRODUCTION_URL,
     DATABASE_URL: process.env.DATABASE_URL,

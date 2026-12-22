@@ -18,7 +18,7 @@ export default async function SettingsPage() {
             How this vault behaves on this device.
           </p>
         </div>
-        <SettingsForm email={session.user.email} />
+        <SettingsForm />
       </div>
     </VaultShell>
   );

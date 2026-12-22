@@ -2,13 +2,15 @@ import {
   deriveRecoveryAuthHash,
   deriveRecoveryWrappingKey,
   generateRecoveryKey,
-  normalizeEmail,
   unwrapVaultKey,
   wrapVaultKey,
 } from "@passio/crypto";
 import { deriveInWorker } from "@passio/crypto/worker/client";
 
+import { type VaultApi } from "./unlock";
+
 export interface RecoveryInput {
+  /** The stored email, from vault.unlockSalt: it salts the new master key. */
   email: string;
   recoveryDisplay: string;
   recoveryWrappedVaultKey: string;
@@ -16,7 +18,6 @@ export interface RecoveryInput {
 }
 
 export interface RecoveryPayload {
-  email: string;
   recoveryAuthHash: string;
   newAuthHash: string;
   newProtectedVaultKey: string;
@@ -40,8 +41,6 @@ export interface RecoveryPayload {
 export async function buildRecoveryPayload(
   input: RecoveryInput,
 ): Promise<RecoveryPayload> {
-  const email = normalizeEmail(input.email);
-
   const oldWrappingKey = await deriveRecoveryWrappingKey(input.recoveryDisplay);
   // Extractable: this key must be re-wrapped twice below.
   const vaultKey = await unwrapVaultKey(
@@ -53,12 +52,11 @@ export async function buildRecoveryPayload(
 
   const { authHash, stretchedKey } = await deriveInWorker(
     input.newMasterPassword,
-    email,
+    input.email,
   );
   const nextRecovery = await generateRecoveryKey();
 
   return {
-    email,
     recoveryAuthHash: await deriveRecoveryAuthHash(input.recoveryDisplay),
     newAuthHash: authHash,
     newProtectedVaultKey: await wrapVaultKey(vaultKey, stretchedKey, "master"),
@@ -73,10 +71,7 @@ export async function buildRecoveryPayload(
 }
 
 export interface PasswordChangeInput {
-  email: string;
   currentMasterPassword: string;
-  /** The stored wrapping, as returned by vault.getKeys. */
-  protectedVaultKey: string;
   newMasterPassword: string;
 }
 
@@ -102,13 +97,17 @@ export interface PasswordChangePayload {
  */
 export async function buildPasswordChangePayload(
   input: PasswordChangeInput,
+  api: VaultApi,
 ): Promise<PasswordChangePayload> {
-  const email = normalizeEmail(input.email);
+  const { email } = await api.vault.unlockSalt.query();
 
   const current = await deriveInWorker(input.currentMasterPassword, email);
-  // Throws on a wrong current password, before anything reaches the network.
+  // Refused by the server when the current password is wrong.
+  const { protectedVaultKey } = await api.vault.open.mutate({
+    authHash: current.authHash,
+  });
   const vaultKey = await unwrapVaultKey(
-    input.protectedVaultKey,
+    protectedVaultKey,
     current.stretchedKey,
     "master",
     true,

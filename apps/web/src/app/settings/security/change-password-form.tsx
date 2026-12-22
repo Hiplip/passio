@@ -8,13 +8,14 @@ import { Button } from "@passio/ui/button";
 import { CipherReadout } from "@passio/ui/cipher-readout";
 import { Field } from "@passio/ui/field";
 import { buildPasswordChangePayload } from "~/lib/auth/recovery";
+import { unlockFailure } from "~/lib/auth/unlock";
 import { api } from "~/trpc/react";
 
 const MIN_MASTER_PASSWORD = 10;
 
-export function ChangePasswordForm({ email }: { email: string }) {
+export function ChangePasswordForm() {
   const router = useRouter();
-  const keys = api.vault.getKeys.useQuery();
+  const { client } = api.useUtils();
   const rewrap = api.vault.rewrap.useMutation();
 
   const [current, setCurrent] = useState("");
@@ -29,12 +30,11 @@ export function ChangePasswordForm({ email }: { email: string }) {
     current.length > 0 &&
     next.length >= MIN_MASTER_PASSWORD &&
     next === confirm &&
-    !busy &&
-    keys.data !== undefined;
+    !busy;
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!canSubmit || !keys.data) return;
+    if (!canSubmit) return;
 
     setBusy(true);
     setError(null);
@@ -42,17 +42,26 @@ export function ChangePasswordForm({ email }: { email: string }) {
     try {
       // Unwraps with the current password and re-wraps under the new one. The
       // vault key is unchanged, so no item is re-encrypted.
-      const payload = await buildPasswordChangePayload({
-        email,
-        currentMasterPassword: current,
-        protectedVaultKey: keys.data.protectedVaultKey,
-        newMasterPassword: next,
-      });
+      const payload = await buildPasswordChangePayload(
+        { currentMasterPassword: current, newMasterPassword: next },
+        client,
+      );
 
       await rewrap.mutateAsync(payload);
       setDone(true);
-    } catch {
-      setError("That current master password is not correct.");
+    } catch (caught) {
+      const reason = unlockFailure(caught);
+      if (reason === "signed-out") {
+        router.push("/login");
+        return;
+      }
+      setError(
+        {
+          "wrong-password": "That current master password is not correct.",
+          "too-many-tries": "Too many tries. Wait 15 minutes, then try again.",
+          unreachable: "Could not reach passio. Check your connection and try again.",
+        }[reason],
+      );
     } finally {
       setBusy(false);
     }
@@ -64,8 +73,8 @@ export function ChangePasswordForm({ email }: { email: string }) {
         <div className="grid gap-1.5">
           <h2>Master password changed</h2>
           <p className="text-muted-foreground max-w-prose leading-relaxed">
-            Everything in your vault is unchanged. Other devices will need to sign
-            in again, and your recovery key still works.
+            Everything in your vault is unchanged, and your recovery key still
+            works. Other devices ask for the new password the next time they unlock.
           </p>
         </div>
         <Button size="lg" onClick={() => router.push("/unlock")}>

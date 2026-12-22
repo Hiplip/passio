@@ -77,9 +77,6 @@ function sessionFor(id: string): Session {
       image: null,
       createdAt: now,
       updatedAt: now,
-      protectedVaultKey: "SENTINEL-session-copy-must-not-be-returned",
-      recoveryWrappedVaultKey: "SENTINEL-session-copy-must-not-be-returned",
-      recoveryVerifier: "SENTINEL-session-copy-must-not-be-returned",
       kdfVersion: 99,
     },
   };

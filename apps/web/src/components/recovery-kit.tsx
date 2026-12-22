@@ -8,7 +8,6 @@ import { Button } from "@passio/ui/button";
 
 interface RecoveryKitProps {
   recoveryKey: string;
-  email: string;
 }
 
 /**
@@ -17,7 +16,7 @@ interface RecoveryKitProps {
  * Rendered large, grouped, and in the monospace face, because what people
  * actually do with this is copy it onto paper by hand.
  */
-export function RecoveryKit({ recoveryKey, email }: RecoveryKitProps) {
+export function RecoveryKit({ recoveryKey }: RecoveryKitProps) {
   const [copied, setCopied] = useState(false);
 
   const copy = async () => {
@@ -37,7 +36,7 @@ export function RecoveryKit({ recoveryKey, email }: RecoveryKitProps) {
     <div className="grid gap-4">
       <div className="bg-cipher-soft grid gap-3 rounded-xl p-5 print:border print:border-black print:bg-white">
         <p className="text-muted-foreground text-xs print:text-black">
-          Recovery key for {email}
+          passio recovery key
         </p>
 
         <div className="secret text-cipher grid grid-cols-2 gap-x-4 gap-y-1.5 text-[15px] sm:grid-cols-4 print:text-black">

@@ -2,33 +2,28 @@ import { toNextJsHandler } from "better-auth/next-js";
 import { type NextRequest } from "next/server";
 
 import { auth } from "~/server/better-auth";
-import { corsHeaders } from "~/server/cors";
 
-const { GET: baseGet, POST: basePost } = toNextJsHandler(auth.handler);
+const handlers = toNextJsHandler(auth.handler);
 
 /**
- * The browser extension signs in against these routes from its own origin, so
- * every response needs CORS headers - including the sign-in reply, whose
- * `set-auth-token` header is the whole point and is invisible cross-origin
- * unless it is explicitly exposed.
+ * The only Better Auth routes that answer. Everything else is 404.
+ *
+ * Better Auth mounts dozens, and several would undo what passio relies on:
+ * /change-email would replace the salt of the vault's key and lock it for good,
+ * and /get-session hands the user row to any session. An allowlist rather than a
+ * list of bad routes, so an upgrade cannot open a new one unnoticed.
  */
-function withCors(handler: (req: NextRequest) => Promise<Response>) {
-  return async (req: NextRequest): Promise<Response> => {
-    const response = await handler(req);
-    for (const [k, v] of Object.entries(corsHeaders(req.headers.get("origin")))) {
-      response.headers.set(k, v);
-    }
-    return response;
-  };
+const OPEN = {
+  GET: ["/api/auth/callback/admin"],
+  POST: ["/api/auth/sign-in/social", "/api/auth/sign-out"],
+};
+
+function only(method: keyof typeof OPEN) {
+  return (request: NextRequest): Promise<Response> | Response =>
+    OPEN[method].includes(new URL(request.url).pathname)
+      ? handlers[method](request)
+      : new Response("Not Found", { status: 404 });
 }
 
-/** Preflight. Without it the browser never sends the Authorization header. */
-export function OPTIONS(req: NextRequest) {
-  return new Response(null, {
-    status: 204,
-    headers: corsHeaders(req.headers.get("origin")),
-  });
-}
-
-export const GET = withCors(baseGet);
-export const POST = withCors(basePost);
+export const GET = only("GET");
+export const POST = only("POST");

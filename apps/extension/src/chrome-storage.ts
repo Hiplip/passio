@@ -13,7 +13,6 @@ import type { TokenStore } from "./auth";
  * genuinely is not in its graph.
  */
 const TOKEN_KEY = "passio.session-token";
-const EMAIL_KEY = "passio.email";
 
 export const chromeTokenStore: TokenStore = {
   async get() {
@@ -28,24 +27,23 @@ export const chromeTokenStore: TokenStore = {
   },
 };
 
-/**
- * The signed-in email address.
- *
- * Stored because unlocking re-derives the key, and derivation salts on the
- * email - so a locked vault needs it back without asking. It is not a secret,
- * and remembering it is the difference between a 15-minute auto-lock being
- * usable and being switched off.
- */
-export async function readEmail(): Promise<string | null> {
-  const r = await chrome.storage.local.get(EMAIL_KEY);
-  const v = r[EMAIL_KEY] as string | undefined;
-  return v ? v : null;
+const SIGN_IN_ERROR_KEY = "passio.sign-in-error";
+
+/** Why the last sign-in failed. The popup that asked for it has closed by then,
+ *  so the reason waits here for the next one. */
+export async function keepSignInError(message: string): Promise<void> {
+  await chrome.storage.session.set({ [SIGN_IN_ERROR_KEY]: message });
 }
 
-export async function writeEmail(email: string): Promise<void> {
-  await chrome.storage.local.set({ [EMAIL_KEY]: email });
+/** Reads the reason and forgets it, so it shows once. */
+export async function takeSignInError(): Promise<string | null> {
+  const r = await chrome.storage.session.get(SIGN_IN_ERROR_KEY);
+  await chrome.storage.session.remove(SIGN_IN_ERROR_KEY);
+  return (r[SIGN_IN_ERROR_KEY] as string | undefined) ?? null;
 }
 
-export async function clearEmail(): Promise<void> {
-  await chrome.storage.local.remove(EMAIL_KEY);
+/** Builds before "Sign in with admin" remembered the email here. The server
+ *  supplies it for unlocking now, so nothing keeps a copy on this device. */
+export async function forgetStoredEmail(): Promise<void> {
+  await chrome.storage.local.remove("passio.email");
 }

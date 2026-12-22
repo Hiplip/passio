@@ -41,7 +41,8 @@ These apply when designing or planning, before any code exists.
 - Better Auth config: `apps/web/src/server/better-auth/config.ts`
   (siblings: `client.ts`, `server.ts`, `index.ts`)
 - tRPC: `apps/web/src/server/api/trpc.ts`, `.../root.ts`, `.../routers/*`
-- Env schema: `apps/web/src/env.js` (`DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`)
+- Env schema: `apps/web/src/env.js` (`DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`,
+  and `ADMIN_CLIENT_SECRET`, required only on a production deploy)
 - **Workspace**: pnpm workspace, `apps/*` + `packages/*`.
   ```
   apps/web          the Next app        (Vercel Root Directory points here)
@@ -355,7 +356,7 @@ after an interaction, open them and read the exception before changing any CSS.
 
 ### Smoke routes
 
-`/login` and `/recover` expect **200**; `/unlock`, `/vault` and `/settings/*` expect a
+`/login` expects **200**; `/unlock`, `/recover`, `/vault` and `/settings/*` expect a
 **redirect (307/302)** because they are protected — a protected route returning 200 to an
 anonymous request means the guard is missing. `/` also expects a redirect (it is only a
 router to `/login` or `/vault`), and `/signup` expects **404**.
@@ -364,13 +365,36 @@ router to `/login` or `/vault`), and `/signup` expects **404**.
 a hydration error, and an auth redirect loop looks healthy at the status-code level. It proves the
 app boots and the routes are wired, nothing more. Assertions about content belong in Vitest.
 
-### One account, no sign-up
+### One account, and admin is the only way in
 
 passio is Philip's own password manager, not a product: one account, no landing page,
-no sign-up. Sign-up is off at the source (`emailAndPassword.disableSignUp`), because
-Better Auth mounts its own public `/api/auth/sign-up/email` route whatever pages exist.
-The vault key fields are `input: false`, so no Better Auth route can write them:
-`/update-user` needs only a session, and it used to accept them. Both are pinned by
-`apps/web/src/server/better-auth/public-routes.test.ts`, which sends the real handler a
-request and then reads the database. A fresh database therefore has no way to create an
-account; that is deliberate until sign-in moves to admin.
+no sign-up. Two separate things guard it:
+
+1. **"Sign in with admin"** (admin.philipang.com) gives a session, on the web and in the
+   extension. He is recognised by one `account` row (`provider_id = 'admin'`,
+   `account_id` = his permanent ID in admin), inserted by hand. Nothing links by email.
+2. **The master password** opens the vault. The server hands over the wrapped key only for
+   the right auth hash (`vault.open`), at most 10 tries per 15 minutes, shared with
+   `vault.rewrap` (`server/api/master-password.ts`). A session alone yields ciphertext, the
+   salt and the recovery wrapping, never the master password wrapping.
+
+> **Never change, clear or overwrite `user.email`.** It is the salt of the master key
+> (`packages/crypto/src/kdf.ts`), so the vault would never open again with the master
+> password. It is not a login, no screen shows it, and it has nothing to do with the
+> address admin knows. For the same reason keep the `credential` account row: the master
+> password is checked against it.
+
+- `app/api/auth/[...all]/route.ts` is an **allowlist** of three Better Auth routes.
+  Everything else is 404, including `/change-email` (would destroy the salt) and
+  `/get-session`. Adding one is a security decision. Pinned by `public-routes.test.ts`.
+- tRPC errors: `UNAUTHORIZED` means the session is gone and sends the client back to admin.
+  A wrong master password or recovery key is `FORBIDDEN`. Do not mix them up.
+- The auth hash travels only in mutations. A tRPC query puts its input in the URL, and URLs
+  are logged.
+- The extension signs in from the **service worker**: the popup closes as soon as admin's
+  window takes the focus. passio's server redeems the code, so no admin token reaches the
+  extension.
+- Tests use the fake admin in `apps/web/src/test/fake-admin.ts` and a vault sealed before
+  this change in `frozen-vault.ts`. **Never regenerate the frozen vault**: it proves that an
+  old vault still opens.
+- Preview deploys cannot sign in: admin only returns to passio.philipang.com or localhost.

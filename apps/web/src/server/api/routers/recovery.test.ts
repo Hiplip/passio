@@ -10,6 +10,7 @@ import {
 } from "~/server/api/trpc";
 import { auth } from "~/server/better-auth";
 import { db } from "~/server/db";
+import { failsOnAccountUpdate } from "~/test/failing-db";
 import { account, session, user } from "~/server/db/schema";
 
 /**
@@ -29,26 +30,22 @@ type Context = Awaited<ReturnType<typeof createTRPCContext>>;
 
 const USER_ID = "test-recovery-user";
 const EMAIL = "test-recovery-user@example.test";
-const UNKNOWN_EMAIL = "test-recovery-nobody@example.test";
 
 const OLD_PROTECTED = "v1.oldmaster.oldmasterbody";
 const OLD_RECOVERY_WRAPPED = "v1.oldrecovery.oldrecoverybody";
 const RECOVERY_AUTH_HASH = "recovery-auth-hash-fixture";
 const OLD_AUTH_HASH = "old-auth-hash";
 
-/** The exact shape `wrapVaultKey` produces: a 12-byte IV and a 48-byte body
- *  (32 key bytes plus the 16-byte GCM tag), each base64url, no padding. */
-const WRAPPING_SHAPE = /^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{64}$/;
-
-/** Public procedures never read the session, so an anonymous context is the
- *  only context the recovery flow is ever called with. */
-function caller() {
-  const ctx: Context = { db, session: null, headers: new Headers() };
+function caller(signedIn = true, database = db) {
+  const ctx = {
+    db: database,
+    session: signedIn ? { user: { id: USER_ID }, session: {} } : null,
+    headers: new Headers(),
+  } as unknown as Context;
   return createCaller(ctx);
 }
 
 const validInput = {
-  email: EMAIL,
   recoveryAuthHash: RECOVERY_AUTH_HASH,
   newAuthHash: "new-auth-hash",
   newProtectedVaultKey: "v1.newmaster.newmasterbody",
@@ -174,12 +171,6 @@ describe("recovery.recover", () => {
     ).toBe(false);
   });
 
-  it("normalizes the email before looking the account up", async () => {
-    await expect(
-      caller().recovery.recover({ ...validInput, email: `  ${EMAIL.toUpperCase()} ` }),
-    ).resolves.toEqual({ ok: true });
-  });
-
   it("deletes every session, because they all predate the recovery", async () => {
     await seedSession("a");
     await seedSession("b");
@@ -193,13 +184,13 @@ describe("recovery.recover", () => {
     expect(rows).toHaveLength(0);
   });
 
-  it("rejects a wrong recovery key with UNAUTHORIZED and changes nothing", async () => {
+  it("rejects a wrong recovery key with FORBIDDEN and changes nothing", async () => {
     const error = await caller()
       .recovery.recover({ ...validInput, recoveryAuthHash: "wrong" })
       .catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(TRPCError);
-    expect((error as TRPCError).code).toBe("UNAUTHORIZED");
+    expect((error as TRPCError).code).toBe("FORBIDDEN");
 
     const row = await readUser();
     expect(row?.protectedVaultKey).toBe(OLD_PROTECTED);
@@ -261,62 +252,36 @@ describe("recovery.recover", () => {
     expect(row?.recoveryLockedUntil).toBeNull();
   });
 
-  it("gives an unknown email the byte-identical error a wrong key gets", async () => {
-    const wrongKey = (await caller()
-      .recovery.recover({ ...validInput, recoveryAuthHash: "wrong" })
-      .catch((caught: unknown) => caught)) as TRPCError;
-    const unknownEmail = (await caller()
-      .recovery.recover({ ...validInput, email: UNKNOWN_EMAIL })
-      .catch((caught: unknown) => caught)) as TRPCError;
+  it("changes nothing when it fails halfway", async () => {
+    // Half a recovery would lose the vault: the old recovery key already
+    // replaced, the new one never shown, and the new password refused.
+    const before = await readUser();
+    await expect(
+      caller(true, failsOnAccountUpdate(db)).recovery.recover(validInput),
+    ).rejects.toThrow();
+    expect(await readUser()).toEqual(before);
+  });
 
-    expect(unknownEmail.message).toBe(wrongKey.message);
-    expect(unknownEmail.code).toBe(wrongKey.code);
-    expect(unknownEmail.message).not.toContain(UNKNOWN_EMAIL);
+  it("leaves the email alone: it salts the new master key too", async () => {
+    await caller().recovery.recover(validInput);
+    expect((await readUser())?.email).toBe(EMAIL);
+  });
+
+  it("needs a session even with the right recovery key", async () => {
+    await expect(caller(false).recovery.recover(validInput)).rejects.toThrow(/UNAUTHORIZED/);
+    expect((await readUser())?.protectedVaultKey).toBe(OLD_PROTECTED);
   });
 });
 
 describe("recovery.getWrappedKey", () => {
-  it("returns the stored wrapping for a known email", async () => {
-    expect(await caller().recovery.getWrappedKey({ email: EMAIL })).toEqual({
+  it("returns the caller's recovery wrapping and nothing else", async () => {
+    expect(await caller().recovery.getWrappedKey()).toEqual({
       recoveryWrappedVaultKey: OLD_RECOVERY_WRAPPED,
     });
   });
 
-  it("normalizes the email", async () => {
-    expect(
-      await caller().recovery.getWrappedKey({ email: `  ${EMAIL.toUpperCase()} ` }),
-    ).toEqual({ recoveryWrappedVaultKey: OLD_RECOVERY_WRAPPED });
-  });
-
-  it("answers an unknown email with a decoy shaped like a real wrapping", async () => {
-    const { recoveryWrappedVaultKey } = await caller().recovery.getWrappedKey({
-      email: UNKNOWN_EMAIL,
-    });
-
-    expect(recoveryWrappedVaultKey).toMatch(WRAPPING_SHAPE);
-    expect(recoveryWrappedVaultKey).not.toBe(OLD_RECOVERY_WRAPPED);
-  });
-
-  it("returns the same decoy every time, so a repeat call is not a tell", async () => {
-    const first = await caller().recovery.getWrappedKey({ email: UNKNOWN_EMAIL });
-    const second = await caller().recovery.getWrappedKey({ email: UNKNOWN_EMAIL });
-    const normalized = await caller().recovery.getWrappedKey({
-      email: `  ${UNKNOWN_EMAIL.toUpperCase()} `,
-    });
-
-    expect(second).toEqual(first);
-    expect(normalized).toEqual(first);
-  });
-
-  it("gives different unknown emails different decoys", async () => {
-    const one = await caller().recovery.getWrappedKey({
-      email: "test-recovery-ghost-one@example.test",
-    });
-    const two = await caller().recovery.getWrappedKey({
-      email: "test-recovery-ghost-two@example.test",
-    });
-
-    expect(one.recoveryWrappedVaultKey).not.toBe(two.recoveryWrappedVaultKey);
+  it("needs a session", async () => {
+    await expect(caller(false).recovery.getWrappedKey()).rejects.toThrow(/UNAUTHORIZED/);
   });
 });
 

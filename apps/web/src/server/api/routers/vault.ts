@@ -1,7 +1,8 @@
 import { TRPCError } from "@trpc/server";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 
+import { requireMasterPassword } from "~/server/api/master-password";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { auth } from "~/server/better-auth";
 import { account, user } from "~/server/db/schema";
@@ -11,35 +12,57 @@ const ciphertext = z
   .string()
   .regex(/^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/, "malformed ciphertext");
 
+/** What the client derives from the master password. Never the password. */
+const authHash = z.string().min(8).max(128);
+
+const noVault = () =>
+  new TRPCError({ code: "NOT_FOUND", message: "no vault key for this account" });
+
 export const vaultRouter = createTRPCRouter({
   /**
-   * The key material the client needs to unlock the vault: the vault key
-   * wrapped by the master key, and the KDF version it was wrapped under.
+   * The stored email, which salts the master key.
    *
-   * Deliberately absent: `recoveryWrappedVaultKey` and `recoveryVerifier`.
-   * Those belong only to the recovery flow, and an unlock response is no place
-   * to hand them out. Ownership is enforced in the WHERE clause, so another
-   * user's row is indistinguishable from a row that does not exist.
+   * Only for deriving the key: no screen shows it, and it must never be replaced
+   * by the address admin knows, or the vault stops opening. It is all a session
+   * gets before the master password is proven.
    */
-  getKeys: protectedProcedure.query(async ({ ctx }) => {
+  unlockSalt: protectedProcedure.query(async ({ ctx }) => {
     const [row] = await ctx.db
-      .select({
-        protectedVaultKey: user.protectedVaultKey,
-        kdfVersion: user.kdfVersion,
-      })
+      .select({ email: user.email })
       .from(user)
       .where(eq(user.id, ctx.session.user.id))
       .limit(1);
-
-    if (!row) {
-      throw new TRPCError({
-        code: "NOT_FOUND",
-        message: "no vault key for this account",
-      });
-    }
-
+    if (!row) throw noVault();
     return row;
   }),
+
+  /**
+   * The wrapped vault key, in exchange for the auth hash.
+   *
+   * The session alone is not enough: it proves admin let someone in, and with
+   * the wrapped key in hand they could guess master passwords offline, with no
+   * limit. A mutation although it changes nothing, because a query would put the
+   * hash in the URL, and URLs are logged.
+   *
+   * Deliberately absent: `recoveryWrappedVaultKey` and `recoveryVerifier`. Those
+   * belong only to the recovery flow.
+   */
+  open: protectedProcedure
+    .input(z.object({ authHash }))
+    .mutation(async ({ ctx, input }) => {
+      await requireMasterPassword(ctx.db, ctx.session.user.id, input.authHash);
+
+      const [row] = await ctx.db
+        .select({
+          protectedVaultKey: user.protectedVaultKey,
+          kdfVersion: user.kdfVersion,
+        })
+        .from(user)
+        .where(eq(user.id, ctx.session.user.id))
+        .limit(1);
+      if (!row) throw noVault();
+      return row;
+    }),
 
   /**
    * Changes the master password.
@@ -55,48 +78,32 @@ export const vaultRouter = createTRPCRouter({
   rewrap: protectedProcedure
     .input(
       z.object({
-        currentAuthHash: z.string().min(8).max(128),
-        newAuthHash: z.string().min(8).max(128),
+        currentAuthHash: authHash,
+        newAuthHash: authHash,
         newProtectedVaultKey: ciphertext,
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const context = await auth.$context;
+      const { credentialId } = await requireMasterPassword(
+        ctx.db,
+        ctx.session.user.id,
+        input.currentAuthHash,
+      );
+      const { password } = await auth.$context;
+      const hashed = await password.hash(input.newAuthHash);
 
-      const [credential] = await ctx.db
-        .select()
-        .from(account)
-        .where(
-          and(
-            eq(account.userId, ctx.session.user.id),
-            eq(account.providerId, "credential"),
-          ),
-        )
-        .limit(1);
-
-      const valid =
-        credential?.password != null &&
-        (await context.password.verify({
-          hash: credential.password,
-          password: input.currentAuthHash,
-        }));
-
-      if (!valid) {
-        throw new TRPCError({
-          code: "UNAUTHORIZED",
-          message: "incorrect master password",
-        });
-      }
-
-      await ctx.db
-        .update(user)
-        .set({ protectedVaultKey: input.newProtectedVaultKey })
-        .where(eq(user.id, ctx.session.user.id));
-
-      await ctx.db
-        .update(account)
-        .set({ password: await context.password.hash(input.newAuthHash) })
-        .where(eq(account.id, credential.id));
+      // Both or neither: with only one of them written, no master password
+      // would open the vault.
+      await ctx.db.transaction(async (tx) => {
+        await tx
+          .update(user)
+          .set({ protectedVaultKey: input.newProtectedVaultKey })
+          .where(eq(user.id, ctx.session.user.id));
+        await tx
+          .update(account)
+          .set({ password: hashed })
+          .where(eq(account.id, credentialId));
+      });
 
       return { ok: true as const };
     }),

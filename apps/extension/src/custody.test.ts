@@ -58,7 +58,8 @@ function makeApi(f: Fixture, writes: Write[]): CustodyApi {
   };
 
   return {
-    getKeys: () => Promise.resolve({ protectedVaultKey: f.protectedVaultKey }),
+    unlockSalt: () => Promise.resolve({ email: "a@b.co" }),
+    open: () => Promise.resolve({ protectedVaultKey: f.protectedVaultKey }),
     listItems: () =>
       Promise.resolve([
         {
@@ -84,28 +85,27 @@ function makeApi(f: Fixture, writes: Write[]): CustodyApi {
  * Builds a custody instance over fake dependencies.
  *
  * The spied functions are returned by name rather than read back off the deps
- * object: `expect(deps.signIn)` detaches a method from its receiver, which is
+ * object: `expect(deps.clearToken)` detaches a method from its receiver, which is
  * exactly what the unbound-method rule is there to catch.
  */
-function harness(over: Partial<CustodyDeps>, f: Fixture) {
-  let stored: string | null = null;
+function harness(
+  over: Partial<CustodyDeps>,
+  f: Fixture,
+  stored: string | null = "TOKEN",
+) {
   const writes: Write[] = [];
 
-  const signIn = vi.fn(() => Promise.resolve("TOKEN"));
-  const writeToken = vi.fn((t: string) => { stored = t; return Promise.resolve(); });
   const clearToken = vi.fn(() => { stored = null; return Promise.resolve(); });
 
   const deps: CustodyDeps = {
     derive: () => Promise.resolve({ authHash: "AUTH", stretchedKey: f.wrappingKey }),
-    signIn,
-    writeToken,
     clearToken,
     readToken: () => Promise.resolve(stored),
     api: () => makeApi(f, writes),
     ...over,
   };
 
-  return { custody: createCustody(deps), signIn, writeToken, clearToken, writes };
+  return { custody: createCustody(deps), clearToken, writes };
 }
 
 describe("custody", () => {
@@ -113,57 +113,85 @@ describe("custody", () => {
   beforeEach(async () => { f = await fixture(); });
 
   it("starts signed out when there is no token", async () => {
-    expect(await harness({}, f).custody.status()).toBe("signed-out");
+    expect(await harness({}, f, null).custody.status()).toBe("signed-out");
   });
 
   it("reports locked when a token exists but no key is held", async () => {
-    const { custody } = harness({ readToken: () => Promise.resolve("TOKEN") }, f);
+    const { custody } = harness({}, f);
     expect(await custody.status()).toBe("locked");
   });
 
   it("unlocks and reports unlocked", async () => {
     const { custody } = harness({}, f);
-    await custody.unlock("a@b.co", "master");
+    await custody.unlock("master");
     expect(await custody.status()).toBe("unlocked");
   });
 
-  it("signs in when there is no token, and stores it", async () => {
-    const { custody, signIn, writeToken } = harness({}, f);
-    await custody.unlock("a@b.co", "master");
-    expect(signIn).toHaveBeenCalledOnce();
-    expect(writeToken).toHaveBeenCalledWith("TOKEN");
-  });
-
-  it("skips sign-in when a stored token still works", async () => {
-    const { custody, signIn } = harness(
-      { readToken: () => Promise.resolve("EXISTING") }, f,
+  it("derives with the email the server stores, and proves the password with the hash", async () => {
+    const derive = vi.fn(() =>
+      Promise.resolve({ authHash: "AUTH", stretchedKey: f.wrappingKey }),
     );
-    await custody.unlock("a@b.co", "master");
-    expect(signIn).not.toHaveBeenCalled();
+    const open = vi.fn(() =>
+      Promise.resolve({ protectedVaultKey: f.protectedVaultKey }),
+    );
+    const { custody } = harness({ derive, api: () => ({ ...makeApi(f, []), open }) }, f);
+    await custody.unlock("master");
+    expect(derive).toHaveBeenCalledWith("a@b.co", "master");
+    expect(open).toHaveBeenCalledWith("AUTH");
   });
 
-  it("re-signs-in exactly once when the stored token is rejected", async () => {
-    let calls = 0;
-    const { custody, signIn } = harness({
-      readToken: () => Promise.resolve("STALE"),
+  it("cannot unlock without a sign-in", async () => {
+    const { custody } = harness({}, f, null);
+    await expect(custody.unlock("master")).rejects.toThrow(/locked/i);
+    expect(await custody.status()).toBe("signed-out");
+  });
+
+  const refused = (code: string) => Object.assign(new Error(code), { data: { code } });
+
+  it.each([
+    ["FORBIDDEN", /did not unlock/],
+    ["TOO_MANY_REQUESTS", /15 minutes/],
+  ])("stays signed in after %s", async (code, message) => {
+    const { custody, clearToken } = harness({
+      api: () => ({ ...makeApi(f, []), open: () => Promise.reject(refused(code)) }),
+    }, f);
+    await expect(custody.unlock("wrong")).rejects.toThrow(message);
+    expect(clearToken).not.toHaveBeenCalled();
+    expect(await custody.status()).toBe("locked");
+  });
+
+  it("goes back to admin when the server ends the session, even while unlocked", async () => {
+    let over = false;
+    const { custody } = harness({
       api: () => ({
         ...makeApi(f, []),
-        getKeys: () => {
-          calls += 1;
-          return calls === 1
-            ? Promise.reject(new Error("UNAUTHORIZED"))
-            : Promise.resolve({ protectedVaultKey: f.protectedVaultKey });
-        },
+        listItems: () =>
+          over ? Promise.reject(refused("UNAUTHORIZED")) : Promise.resolve([]),
       }),
     }, f);
-    await custody.unlock("a@b.co", "master");
-    expect(signIn).toHaveBeenCalledOnce();
+    await custody.unlock("master");
+    over = true;
+    // "locked" is the word the popup and the vault page react to.
+    await expect(custody.items()).rejects.toThrow(/locked/i);
+    expect(await custody.status()).toBe("signed-out");
+  });
+
+  it("keeps everything when only the connection failed", async () => {
+    const { custody, clearToken } = harness({
+      api: () => ({
+        ...makeApi(f, []),
+        listItems: () => Promise.reject(new TypeError("Failed to fetch")),
+      }),
+    }, f);
+    await custody.unlock("master");
+    await expect(custody.items()).rejects.toThrow("Failed to fetch");
+    expect(clearToken).not.toHaveBeenCalled();
     expect(await custody.status()).toBe("unlocked");
   });
 
   it("returns item summaries that carry no secrets", async () => {
     const { custody } = harness({}, f);
-    await custody.unlock("a@b.co", "master");
+    await custody.unlock("master");
     const { items } = await custody.items();
 
     expect(items).toEqual([{
@@ -181,14 +209,14 @@ describe("custody", () => {
 
   it("hands over a single field only when asked", async () => {
     const { custody } = harness({}, f);
-    await custody.unlock("a@b.co", "master");
+    await custody.unlock("master");
     expect(await custody.fieldValue(ITEM_ID, "password")).toBe("s3cret");
     expect(await custody.fieldValue(ITEM_ID, "username")).toBe("ada");
   });
 
   it("returns an empty field rather than throwing when absent", async () => {
     const { custody } = harness({}, f);
-    await custody.unlock("a@b.co", "master");
+    await custody.unlock("master");
     expect(await custody.fieldValue(ITEM_ID, "totp")).toBe("");
   });
 
@@ -200,17 +228,17 @@ describe("custody", () => {
 
   it("forgets the key on lock", async () => {
     const { custody } = harness({}, f);
-    await custody.unlock("a@b.co", "master");
+    await custody.unlock("master");
     custody.lock();
     expect(await custody.status()).toBe("locked");
     await expect(custody.items()).rejects.toThrow(/locked/i);
   });
 
   it("keeps the session token when locking", async () => {
-    // Locking is not signing out. Clearing the token here would mean retyping
-    // the email after every idle timeout.
+    // Locking is not signing out. Clearing the token here would mean a
+    // trip through admin after every idle timeout.
     const { custody, clearToken } = harness({}, f);
-    await custody.unlock("a@b.co", "master");
+    await custody.unlock("master");
     custody.lock();
     expect(clearToken).not.toHaveBeenCalled();
     expect(await custody.status()).toBe("locked");
@@ -218,7 +246,7 @@ describe("custody", () => {
 
   it("drops both key and token on sign out", async () => {
     const { custody, clearToken } = harness({}, f);
-    await custody.unlock("a@b.co", "master");
+    await custody.unlock("master");
     await custody.signOut();
     expect(clearToken).toHaveBeenCalled();
     expect(await custody.status()).toBe("signed-out");
@@ -229,13 +257,13 @@ describe("custody", () => {
     const { custody } = harness({
       derive: () => Promise.resolve({ authHash: "AUTH", stretchedKey: wrong }),
     }, f);
-    await expect(custody.unlock("a@b.co", "wrong")).rejects.toThrow();
+    await expect(custody.unlock("wrong")).rejects.toThrow();
     expect(await custody.status()).toBe("locked");
   });
 
   it("counts matches for the current page", async () => {
     const { custody } = harness({}, f);
-    await custody.unlock("a@b.co", "master");
+    await custody.unlock("master");
     expect(await custody.matchCount("https://github.com/settings")).toBe(1);
     expect(await custody.matchCount("https://example.com/")).toBe(0);
   });
@@ -243,7 +271,7 @@ describe("custody", () => {
   it("returns full plaintext items for the editor", async () => {
     // Unlike items(), this carries secrets - the editor cannot edit a summary.
     const { custody } = harness({}, f);
-    await custody.unlock("a@b.co", "master");
+    await custody.unlock("master");
     const { items } = await custody.itemsFull();
 
     expect(items).toHaveLength(1);
@@ -254,7 +282,7 @@ describe("custody", () => {
 
   it("encrypts on save, so the page never holds the key", async () => {
     const { custody, writes } = harness({}, f);
-    await custody.unlock("a@b.co", "master");
+    await custody.unlock("master");
     // A distinctive marker, not a single letter: base64url output contains
     // every character eventually, so a one-character probe fails at random.
     const MARKER = "PlaintextMarkerZZ";
@@ -271,7 +299,7 @@ describe("custody", () => {
 
   it("updates rather than creates for an existing item", async () => {
     const { custody, writes } = harness({}, f);
-    await custody.unlock("a@b.co", "master");
+    await custody.unlock("master");
     await custody.saveItem(ITEM_ID, { type: "note", title: "N" }, false);
     expect(writes[0]!.op).toBe("updateItem");
   });
@@ -281,7 +309,7 @@ describe("custody", () => {
     // another row, which is what stops a malicious server swapping items.
     const OTHER = "22222222-2222-4222-8222-222222222222";
     const { custody, writes } = harness({}, f);
-    await custody.unlock("a@b.co", "master");
+    await custody.unlock("master");
     await custody.saveItem(ITEM_ID, { type: "note", title: "A" }, true);
     await custody.saveItem(OTHER, { type: "note", title: "A" }, true);
     // Same plaintext, different id: the ciphertexts must differ.
@@ -290,7 +318,7 @@ describe("custody", () => {
 
   it("deletes and restores items", async () => {
     const { custody, writes } = harness({}, f);
-    await custody.unlock("a@b.co", "master");
+    await custody.unlock("master");
     await custody.removeItem(ITEM_ID);
     await custody.restoreItem(ITEM_ID);
     expect(writes.map((w) => w.op)).toEqual(["deleteItem", "restoreItem"]);
@@ -298,7 +326,7 @@ describe("custody", () => {
 
   it("encrypts folder names too", async () => {
     const { custody, writes } = harness({}, f);
-    await custody.unlock("a@b.co", "master");
+    await custody.unlock("master");
     await custody.saveFolder(ITEM_ID, "CryptoWalletsMarker", true);
 
     expect(writes[0]!.op).toBe("createFolder");

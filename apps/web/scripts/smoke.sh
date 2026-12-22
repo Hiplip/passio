@@ -32,7 +32,7 @@ ROUTES=(
   "/settings/security:307,302"
   "/settings/data:307,302"
   "/settings/health:307,302"
-  "/recover:200"
+  "/recover:307,302"
 )
 
 if [ ! -d ".next" ]; then

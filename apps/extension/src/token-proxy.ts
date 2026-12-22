@@ -14,10 +14,11 @@ const send: SendToBackground = (req) => chrome.runtime.sendMessage(req);
  * 'local')" - which is exactly what shipped before this existed, because no
  * test on a machine without a browser can reach that code path.
  *
- * Shaped as a TokenStore so `createCustody` is unchanged: it already took its
+ * Read and clear only: the service worker signs in, so it alone writes a token.
+ * Otherwise shaped as a TokenStore so `createCustody` is unchanged: it already took its
  * storage as a dependency.
  */
-export function backgroundTokenStore(sendMessage: SendToBackground = send): TokenStore {
+export function backgroundTokenStore(sendMessage: SendToBackground = send): Omit<TokenStore, "set"> {
   async function ask(req: BackgroundRequest): Promise<BackgroundResponse> {
     const res = await sendMessage(req);
     if (!res.ok) throw new Error(res.error);
@@ -30,12 +31,6 @@ export function backgroundTokenStore(sendMessage: SendToBackground = send): Toke
       return res.ok && res.kind === "tokenRead" && res.token !== null
         ? res.token
         : undefined;
-    },
-    async set(value) {
-      // tokenWrite rejects an empty string at the schema, so guard here rather
-      // than letting a blank token surface as a validation error.
-      if (!value) return;
-      await ask({ target: "background", kind: "tokenWrite", token: value });
     },
     async remove() {
       await ask({ target: "background", kind: "tokenClear" });

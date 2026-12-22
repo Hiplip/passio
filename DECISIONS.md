@@ -608,3 +608,24 @@ The web app and the extension now use `https://passio.philipang.com`. Plan:
 - **The old `vercel.app` addresses redirect only after the new extension build is loaded.**
   An old build's request carries `Authorization`, so it is preflighted; a preflight cannot
   follow a redirect, and fetch drops `Authorization` across origins anyway.
+
+## 2026-12-22: admin is the only way to sign in
+
+One sign-in for all of Philip's apps. The email and password login is gone from the web app
+and the extension. Admin gives the session, the master password still opens the vault. Plan:
+`docs/plans/2026-12-22-sign-in-with-admin.md`.
+
+- **`user.email` stays exactly as it is.** It salts the master key. nimbus erased its stored
+  email when it moved to admin; doing that here would lock the vault for good.
+- **Linked by admin's permanent ID, by hand.** One `account` row. No linking by email and no
+  sign-up, so an address change in admin can neither open nor lose the vault.
+- **The wrapped key now costs the auth hash.** Before, any session could fetch it and guess
+  master passwords offline. Tries are counted in Better Auth's `verification` table, so there
+  is no schema change.
+- **Better Auth's routes are an allowlist.** `/get-session` returned the user row, wrapped
+  keys included, to any session, and `/change-email` could have replaced the salt.
+- **Recovery needs a session too**, so it has no email field and no public route left.
+- **The extension is a public client with PKCE**, and passio's server redeems its code. A
+  secret inside an extension is not a secret.
+- **Old sessions are ended by hand** after the deploy, since passio has no migration step that
+  runs on deploy.

@@ -23,7 +23,9 @@ never sees your master password.
 
 - **Master key:** Argon2id (64 MiB, 3 iterations, parallelism 4) over your master
   password. It never leaves your device.
-- **Login:** the server receives a hash derived from the master key, not the password.
+- **Sign-in and unlock are separate:** "Sign in with admin" (Philip's own account app) gives
+  a session. The master password then opens the vault, and the server releases the wrapped
+  key only for a hash derived from the master key. It never receives the password.
 - **Vault key:** a random AES-256-GCM key, stored on the server only in wrapped form:
   once under a key stretched from your master key (HKDF-SHA256) and once under your
   recovery key.
@@ -60,13 +62,13 @@ You need Node 24, pnpm 11 and a Postgres database.
 
 ```bash
 pnpm install
-cp apps/web/.env.example apps/web/.env   # then fill in the three values
+cp apps/web/.env.example apps/web/.env   # then fill in the values
 pnpm db:push
 pnpm dev
 ```
 
-There is no sign-up, so sign in at http://localhost:3000/login with an account that
-already exists in that database.
+There is no sign-up. The only way in is "Sign in with admin" at
+http://localhost:3000/login, with an account already linked in that database.
 
 Checks: `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm test`. The tests create and
 delete rows, so point them at a throwaway database, never one holding a real vault.

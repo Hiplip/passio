@@ -16,5 +16,5 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/vault/:path*", "/unlock", "/settings/:path*"],
+  matcher: ["/vault/:path*", "/unlock", "/recover", "/settings/:path*"],
 };
