@@ -1,10 +1,10 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { bearer } from "better-auth/plugins";
+import { bearer, genericOAuth } from "better-auth/plugins";
 
 import { env } from "~/env";
 import { KDF_VERSION } from "@passio/crypto";
-import { EXTENSION_ORIGIN } from "~/server/cors";
+import { adminProvider } from "~/server/better-auth/admin";
 import { db } from "~/server/db";
 
 /**
@@ -12,8 +12,8 @@ import { db } from "~/server/db";
  *
  * Locally that comes from BETTER_AUTH_URL. On Vercel it is the value Vercel
  * injects on each deploy: the shortest production custom domain, which is
- * passio.philipang.com. Previews get the same value, so they too accept only
- * that origin (plus the extension's) on cookie-carrying requests.
+ * passio.philipang.com. Previews get the same value, so nobody can sign in on
+ * one: admin sends the browser back to production.
  */
 function resolveBaseURL(): string {
   if (env.BETTER_AUTH_URL) return env.BETTER_AUTH_URL;
@@ -26,24 +26,23 @@ function resolveBaseURL(): string {
 }
 
 /**
- * Better Auth never sees a master password.
+ * Better Auth holds the session, and admin is the only way to get one.
  *
- * The client derives an `authHash` from the master password and sends that in
- * the `password` field. Better Auth then hashes it again with its own default
- * (scrypt) before storage, so the database holds a hash of a hash. We do NOT
- * override `emailAndPassword.password.hash`: the default is exactly right, and
- * overriding it would add hand-written crypto for no gain.
+ * There is no `emailAndPassword` block on purpose. The master password never
+ * signs anyone in: it opens the vault, and the server only checks a hash derived
+ * from it (server/api/master-password.ts) against the `credential` account row,
+ * which stays in the database for exactly that.
+ *
+ * Which of Better Auth's own routes may answer is decided in
+ * app/api/auth/[...all]/route.ts.
  */
 export const auth = betterAuth({
   secret: env.BETTER_AUTH_SECRET,
   baseURL: resolveBaseURL(),
 
-  /** The browser extension is a first-party client living on its own origin. */
-  trustedOrigins: [EXTENSION_ORIGIN],
-
   /**
-   * Issues a token in the `set-auth-token` response header, which the extension
-   * stores and replays as `Authorization: Bearer`.
+   * `bearer` is for the extension, which replays its session token as
+   * `Authorization: Bearer`.
    *
    * Cookies cannot reach a chrome-extension:// origin without SameSite=None on
    * the web app's session cookie, which would weaken CSRF posture on the site
@@ -51,36 +50,32 @@ export const auth = betterAuth({
    * independent. It is also not very sensitive here: in a zero-knowledge design
    * a session token buys ciphertext and nothing else.
    */
-  plugins: [bearer()],
+  plugins: [bearer(), genericOAuth({ config: [adminProvider(env.ADMIN_CLIENT_SECRET)] })],
+
+  // A stale or repeated sign-in link lands on the sign-in page with a message.
+  onAPIError: { errorURL: "/login" },
+
+  account: {
+    // Which admin user owns the vault is one row in the database. Never link by
+    // email, and never write to that row: admin's tokens are not needed again.
+    accountLinking: { enabled: false },
+    updateAccountOnSignIn: false,
+  },
 
   database: drizzleAdapter(db, {
     provider: "pg",
   }),
 
-  emailAndPassword: {
-    enabled: true,
-    // passio has exactly one account, its owner's. Switched off here rather
-    // than by removing a page, because Better Auth mounts its own public
-    // /api/auth/sign-up/email route.
-    disableSignUp: true,
-    minPasswordLength: 8,
-    maxPasswordLength: 128,
-    // There is no email provider in this project by design. Recovery is the
-    // recovery key, not an email link - in a zero-knowledge design a reset
-    // link cannot restore anything anyway.
-    requireEmailVerification: false,
-  },
-
   user: {
     additionalFields: {
-      // Vault key material. `input: false` keeps every Better Auth route from
-      // writing it: /update-user needs only a session, and a stolen session
-      // must not be able to replace the wrapped keys and lock the owner out.
-      // These change only through tRPC, behind the master password or the
-      // recovery key. The verifier is stored hashed, never as received.
-      protectedVaultKey: { type: "string", required: true, input: false },
-      recoveryWrappedVaultKey: { type: "string", required: true, input: false },
-      recoveryVerifier: { type: "string", required: true, input: false },
+      // Vault key material. `input: false` keeps Better Auth from writing it
+      // and `returned: false` from reading it out with the session: a session
+      // proves only that admin let someone in, never the master password. They
+      // change only through tRPC, behind the master password or the recovery
+      // key. The verifier is stored hashed, never as received.
+      protectedVaultKey: { type: "string", required: true, input: false, returned: false },
+      recoveryWrappedVaultKey: { type: "string", required: true, input: false, returned: false },
+      recoveryVerifier: { type: "string", required: true, input: false, returned: false },
       kdfVersion: {
         type: "number",
         required: false,

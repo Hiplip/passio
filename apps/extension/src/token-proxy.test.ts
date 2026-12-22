@@ -26,22 +26,6 @@ describe("backgroundTokenStore", () => {
     expect(await backgroundTokenStore(send).get()).toBeUndefined();
   });
 
-  it("writes a token through the background", async () => {
-    const { send, calls } = sender(() => ({ ok: true, kind: "tokenWrite" }));
-    await backgroundTokenStore(send).set("T");
-    expect(calls).toEqual([
-      { target: "background", kind: "tokenWrite", token: "T" },
-    ]);
-  });
-
-  it("does not send an empty write", async () => {
-    // tokenWrite requires a non-empty token, so an empty set would come back
-    // as a schema failure rather than a no-op.
-    const { send, calls } = sender(() => ({ ok: true, kind: "tokenWrite" }));
-    await backgroundTokenStore(send).set("");
-    expect(calls).toEqual([]);
-  });
-
   it("clears through the background", async () => {
     const { send, calls } = sender(() => ({ ok: true, kind: "tokenClear" }));
     await backgroundTokenStore(send).remove();

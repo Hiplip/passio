@@ -28,7 +28,7 @@ export default async function SecuritySettingsPage() {
           </Button>
           <h1>Change master password</h1>
         </div>
-        <ChangePasswordForm email={session.user.email} />
+        <ChangePasswordForm />
       </div>
     </VaultShell>
   );

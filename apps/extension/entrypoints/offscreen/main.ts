@@ -1,7 +1,7 @@
 import { deriveInWorker } from "@passio/crypto/worker/client";
 
-import { API_BASE, createApi } from "../../src/api";
-import { clearToken, exchangeAuthHash, readToken, writeToken } from "../../src/auth";
+import { createApi } from "../../src/api";
+import { clearToken, readToken } from "../../src/auth";
 import { createCustody } from "../../src/custody";
 import { KEEPALIVE_PORT, KEEPALIVE_INTERVAL_MS } from "../../src/keepalive";
 import { parseRequest, type Response } from "../../src/messages";
@@ -24,14 +24,13 @@ const tokens = backgroundTokenStore();
  */
 const custody = createCustody({
   derive: (email, masterPassword) => deriveInWorker(masterPassword, email),
-  signIn: (email, authHash) => exchangeAuthHash(API_BASE, email, authHash),
   readToken: () => readToken(tokens),
-  writeToken: (t) => writeToken(tokens, t),
   clearToken: () => clearToken(tokens),
   api: (token) => {
     const api = createApi(token);
     return {
-      getKeys: () => api.vault.getKeys.query(),
+      unlockSalt: () => api.vault.unlockSalt.query(),
+      open: (authHash) => api.vault.open.mutate({ authHash }),
       listItems: () => api.item.list.query(),
       listDeletedItems: () => api.item.listDeleted.query(),
       createItem: async (id, ciphertext) => {
@@ -68,7 +67,7 @@ async function handle(req: NonNullable<ReturnType<typeof parseRequest>>): Promis
       // Surfaced in Settings so a session that silently restarted is visible.
       return { ok: true, kind: "heartbeat", count: ticks };
     case "unlock":
-      await custody.unlock(req.email, req.password);
+      await custody.unlock(req.password);
       startKeepAlive();
       return { ok: true, kind: "unlock" };
     case "lock":

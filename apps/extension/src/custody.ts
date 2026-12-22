@@ -6,6 +6,7 @@ import {
   type VaultKey,
 } from "@passio/crypto";
 import type { WrappingKey } from "@passio/crypto/types";
+import { errorCode } from "@passio/core/api-error";
 import { copyActionsFor } from "@passio/core/actions";
 import {
   decryptFolders,
@@ -25,7 +26,10 @@ import type {
 } from "./messages";
 
 export interface CustodyApi {
-  getKeys(): Promise<{ protectedVaultKey: string }>;
+  /** The stored email. It salts the derivation and goes nowhere else. */
+  unlockSalt(): Promise<{ email: string }>;
+  /** The wrapped key, only for the right auth hash. */
+  open(authHash: string): Promise<{ protectedVaultKey: string }>;
   listItems(): Promise<EncryptedRow[]>;
   listDeletedItems(): Promise<EncryptedRow[]>;
   createItem(id: string, ciphertext: string): Promise<void>;
@@ -43,9 +47,7 @@ export interface CustodyDeps {
     email: string,
     masterPassword: string,
   ): Promise<{ authHash: string; stretchedKey: WrappingKey }>;
-  signIn(email: string, authHash: string): Promise<string>;
   readToken(): Promise<string | null>;
-  writeToken(token: string): Promise<void>;
   clearToken(): Promise<void>;
   api(token: string): CustodyApi;
 }
@@ -65,32 +67,24 @@ export interface CustodyDeps {
 export function createCustody(deps: CustodyDeps) {
   let vaultKey: VaultKey | null = null;
 
-  async function authorisedApi(email: string, authHash: string): Promise<CustodyApi> {
-    const existing = await deps.readToken();
-
-    if (existing) {
-      const api = deps.api(existing);
-      try {
-        await api.getKeys();
-        return api;
-      } catch {
-        // Stored tokens expire. We already hold this unlock's auth hash, so
-        // sign in again rather than making anyone retype anything. Exactly one
-        // retry: a second failure is a real error, not a stale token.
-        await deps.clearToken();
-      }
-    }
-
-    const token = await deps.signIn(email, authHash);
-    await deps.writeToken(token);
-    return deps.api(token);
-  }
-
-  /** Runs an API call with the stored token, or refuses if there is none. */
+  /**
+   * Runs an API call with the stored token, or refuses if there is none.
+   *
+   * A session the server no longer accepts is over: the token and the key both
+   * go, and the popup asks for admin again. Every other failure leaves things as
+   * they were, so a dropped connection never signs anyone out.
+   */
   async function withApi<T>(call: (api: CustodyApi) => Promise<T>): Promise<T> {
     const token = await deps.readToken();
     if (!token) throw new Error("The vault is locked.");
-    return call(deps.api(token));
+    try {
+      return await call(deps.api(token));
+    } catch (error) {
+      if (errorCode(error) !== "UNAUTHORIZED") throw error;
+      vaultKey = null;
+      await deps.clearToken();
+      throw new Error("The vault is locked. Sign in with admin again.", { cause: error });
+    }
   }
 
   /** Decrypts the vault. Callers must already hold the key. */
@@ -161,20 +155,33 @@ export function createCustody(deps: CustodyDeps) {
     },
 
     /** One Argon2id pass yields both the auth hash and the wrapping key. */
-    async unlock(email: string, masterPassword: string): Promise<void> {
-      const { authHash, stretchedKey } = await deps.derive(email, masterPassword);
-      const api = await authorisedApi(email, authHash);
-      const { protectedVaultKey } = await api.getKeys();
+    async unlock(masterPassword: string): Promise<void> {
+      const { protectedVaultKey, stretchedKey } = await withApi(async (api) => {
+        const { email } = await api.unlockSalt();
+        const derived = await deps.derive(email, masterPassword);
+        const { protectedVaultKey } = await api.open(derived.authHash);
+        return { protectedVaultKey, stretchedKey: derived.stretchedKey };
+      }).catch((error: unknown) => {
+        switch (errorCode(error)) {
+          case "FORBIDDEN":
+            throw new Error("That master password did not unlock the vault.", { cause: error });
+          case "TOO_MANY_REQUESTS":
+            throw new Error("Too many tries. Wait 15 minutes, then try again.", {
+              cause: error,
+            });
+          default:
+            throw error;
+        }
+      });
 
-      // Throws on a wrong master password: the AES-GCM tag fails to verify.
-      // The assignment happens only after that succeeds, so a failed unlock
-      // leaves the vault locked rather than half-open.
+      // The AES-GCM tag has the last word. The assignment happens only after it
+      // verifies, so a failed unlock leaves the vault locked, not half-open.
       vaultKey = await unwrapVaultKey(protectedVaultKey, stretchedKey, "master");
     },
 
     /** Forgets the key. Deliberately keeps the session token: locking is not
-     *  signing out, and clearing it would mean retyping the email every time
-     *  the idle timer fires. */
+     *  signing out, and clearing it would mean a trip through admin every
+     *  time the idle timer fires. */
     lock(): void {
       vaultKey = null;
     },

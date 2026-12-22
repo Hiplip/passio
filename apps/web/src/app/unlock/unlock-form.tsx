@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -8,37 +9,33 @@ import { Button } from "@passio/ui/button";
 import { CipherReadout } from "@passio/ui/cipher-readout";
 import { Field } from "@passio/ui/field";
 import { useVault } from "~/hooks/use-vault";
-import { attemptUnlock } from "~/lib/auth/unlock";
+import { attemptUnlock, type UnlockFailure } from "~/lib/auth/unlock";
 import { authClient } from "~/server/better-auth/client";
 import { api } from "~/trpc/react";
 
-const BACKOFF_AFTER = 5;
-const BACKOFF_MS = 2000;
+const MESSAGES: Record<Exclude<UnlockFailure, "signed-out">, string> = {
+  "wrong-password": "That master password did not unlock the vault.",
+  "too-many-tries": "Too many tries. Wait 15 minutes, then try again.",
+  unreachable: "Could not reach passio. Check your connection and try again.",
+};
 
-export function UnlockForm({ email }: { email: string }) {
+export function UnlockForm() {
   const router = useRouter();
   const { unlock } = useVault();
-  const keys = api.vault.getKeys.useQuery();
+  const { client } = api.useUtils();
 
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [failures, setFailures] = useState(0);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (busy || !keys.data) return;
+    if (busy) return;
 
     setBusy(true);
     setError(null);
 
-    // Backoff stops a phone melting its CPU on a typo. Unlock is entirely
-    // local, so there is nothing to rate-limit server-side.
-    if (failures >= BACKOFF_AFTER) {
-      await new Promise((resolve) => setTimeout(resolve, BACKOFF_MS));
-    }
-
-    const result = await attemptUnlock(email, password, keys.data.protectedVaultKey);
+    const result = await attemptUnlock(password, client);
 
     if (result.ok) {
       unlock(result.vaultKey);
@@ -46,9 +43,13 @@ export function UnlockForm({ email }: { email: string }) {
       return;
     }
 
-    setFailures((n) => n + 1);
-    setError("That master password did not unlock the vault.");
-    setPassword("");
+    if (result.reason === "signed-out") {
+      router.push("/login");
+      return;
+    }
+
+    setError(MESSAGES[result.reason]);
+    if (result.reason === "wrong-password") setPassword("");
     setBusy(false);
   }
 
@@ -57,7 +58,7 @@ export function UnlockForm({ email }: { email: string }) {
       <div className="grid gap-1.5">
         <h1>Welcome back</h1>
         <p className="text-muted-foreground">
-          Signed in as <span className="text-foreground">{email}</span>
+          Your master password is used on this device only.
         </p>
       </div>
 
@@ -91,12 +92,19 @@ export function UnlockForm({ email }: { email: string }) {
           <Button
             type="submit"
             size="lg"
-            disabled={!password || keys.isPending}
+            disabled={!password}
             className="w-full"
           >
             Unlock vault
           </Button>
         )}
+
+        <Link
+          href="/recover"
+          className="text-muted-foreground hover:text-foreground justify-self-center text-[13px] underline-offset-4 hover:underline"
+        >
+          Forgotten your master password?
+        </Link>
 
         <button
           type="button"

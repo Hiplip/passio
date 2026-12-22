@@ -1,6 +1,8 @@
 import type { Item } from "@passio/core/schema";
 
 import type {
+  BackgroundRequest,
+  BackgroundResponse,
   FillField,
   ItemSummary,
   OutboundRequest,
@@ -43,8 +45,17 @@ export const vault = {
     return res.ok && res.kind === "status" ? res.state : "locked";
   },
 
-  async unlock(email: string, password: string): Promise<void> {
-    expectKind(await send({ target: "offscreen", kind: "unlock", email, password }), "unlock");
+  /** Runs in the service worker: this page may close while admin is open. */
+  async signIn(): Promise<void> {
+    const res: BackgroundResponse = await chrome.runtime.sendMessage({
+      target: "background",
+      kind: "signIn",
+    } satisfies BackgroundRequest);
+    if (!res.ok) throw new Error(res.error);
+  },
+
+  async unlock(password: string): Promise<void> {
+    expectKind(await send({ target: "offscreen", kind: "unlock", password }), "unlock");
   },
 
   async lock(): Promise<void> {

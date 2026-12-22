@@ -1,5 +1,7 @@
+import { signInWithAdmin } from "../src/admin-sign-in";
+import { createApi } from "../src/api";
 import { clearToken, readToken, writeToken } from "../src/auth";
-import { chromeTokenStore } from "../src/chrome-storage";
+import { chromeTokenStore, forgetStoredEmail, keepSignInError } from "../src/chrome-storage";
 import type { FillOutcome, FillPayload } from "../src/inject";
 import {
   forwarded,
@@ -100,6 +102,29 @@ async function updateBadge(tabId: number, url: string | undefined): Promise<void
   await chrome.action.setBadgeBackgroundColor({ tabId, color: "#221f2b" });
 }
 
+/** One window at a time: a second click joins the sign-in already open. */
+let signingIn: Promise<void> | null = null;
+
+function signIn(): Promise<void> {
+  signingIn ??= signInWithAdmin({
+    redirectUri: chrome.identity.getRedirectURL(),
+    launch: (url) => chrome.identity.launchWebAuthFlow({ url, interactive: true }),
+    redeem: async (code, codeVerifier) =>
+      (await createApi(null).extension.signIn.mutate({ code, codeVerifier })).token,
+  })
+    .then((token) => writeToken(chromeTokenStore, token))
+    .catch(async (error: unknown) => {
+      await keepSignInError(
+        error instanceof Error ? error.message : "Could not sign in.",
+      );
+      throw error;
+    })
+    .finally(() => {
+      signingIn = null;
+    });
+  return signingIn;
+}
+
 /** chrome.scripting, as the narrow interface syncInlineScript expects. */
 const scripting: ScriptingApi = {
   getRegisteredContentScripts: () => chrome.scripting.getRegisteredContentScripts(),
@@ -118,6 +143,7 @@ export default defineBackground(() => {
   const sync = () => void syncInlineScript(scripting);
   sync();
   chrome.runtime.onInstalled.addListener(sync);
+  chrome.runtime.onInstalled.addListener(() => void forgetStoredEmail());
   chrome.permissions.onAdded.addListener(sync);
 
   chrome.runtime.onStartup.addListener(() => {
@@ -173,12 +199,12 @@ export default defineBackground(() => {
             kind: "tokenRead",
             token: await readToken(chromeTokenStore),
           };
-        case "tokenWrite":
-          await writeToken(chromeTokenStore, req.token);
-          return { ok: true, kind: "tokenWrite" };
         case "tokenClear":
           await clearToken(chromeTokenStore);
           return { ok: true, kind: "tokenClear" };
+        case "signIn":
+          await signIn();
+          return { ok: true, kind: "signIn" };
         case "inlineResize": {
           // Relayed to the content script in the iframe's own tab, which the
           // worker knows from `sender` and the iframe cannot forge.

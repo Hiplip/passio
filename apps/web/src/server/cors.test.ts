@@ -15,14 +15,6 @@ describe("corsHeaders", () => {
     );
   });
 
-  it("exposes set-auth-token, or sign-in cannot read its own reply", () => {
-    // A cross-origin response hides every header not named here, so without
-    // this the token is delivered and unreadable.
-    expect(corsHeaders(EXTENSION_ORIGIN)["Access-Control-Expose-Headers"]).toContain(
-      "set-auth-token",
-    );
-  });
-
   it("returns nothing at all for an unknown origin", () => {
     // An echo of whatever Origin arrived would make this allow every site.
     expect(corsHeaders("https://evil.example")).toEqual({});

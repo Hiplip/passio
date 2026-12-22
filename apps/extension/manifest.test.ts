@@ -47,6 +47,7 @@ describe("generated manifest", () => {
     expect([...(manifest.permissions ?? [])].sort()).toEqual([
       "activeTab",
       "alarms",
+      "identity",
       "idle",
       "offscreen",
       "scripting",

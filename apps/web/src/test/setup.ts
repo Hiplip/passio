@@ -29,3 +29,6 @@ if (typeof window !== "undefined") {
   const { cleanup } = await import("@testing-library/react");
   afterEach(cleanup);
 }
+
+/** Always this value, even if a real secret is in .env: tests talk to a fake admin. */
+process.env.ADMIN_CLIENT_SECRET = "test-admin-client-secret";

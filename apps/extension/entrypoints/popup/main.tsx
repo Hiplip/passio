@@ -5,14 +5,12 @@ import { applyScope, countFilters, isNarrowed, WHOLE_VAULT, type VaultScope } fr
 import { matchItemsToUrl } from "@passio/core/match";
 import { copyWithAutoClear } from "@passio/core/clipboard";
 import { Button } from "@passio/ui/button";
-import { CipherReadout } from "@passio/ui/cipher-readout";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@passio/ui/dropdown-menu";
-import { Field } from "@passio/ui/field";
 import { Input } from "@passio/ui/input";
 import {
   Select,
@@ -40,8 +38,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { toast } from "sonner";
 
-import { readEmail, writeEmail } from "../../src/chrome-storage";
 import { vault } from "../../src/client";
+import { Gate } from "../../src/gate";
 import type {
   FillField,
   FolderSummary,
@@ -263,79 +261,6 @@ function Editor({
         </Shell>
       </VaultDataProvider>
     </NavigationProvider>
-  );
-}
-
-function Unlock({ knownEmail, onDone }: { knownEmail: string | null; onDone: () => void }) {
-  const [email, setEmail] = useState(knownEmail ?? "");
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await vault.unlock(email, password);
-      await writeEmail(email);
-      onDone();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not unlock.");
-    } finally {
-      setBusy(false);
-      setPassword("");
-    }
-  }
-
-  return (
-    <Shell>
-      <form onSubmit={(e) => void submit(e)} className="grid gap-5 p-5">
-        <Wordmark size="md" />
-
-        <div className="grid gap-0.5">
-          <h1 className="text-base">{knownEmail ? "Welcome back" : "Sign in"}</h1>
-          <p className="text-muted-foreground text-[13px]">
-            {knownEmail ?? "Your vault is encrypted on this device."}
-          </p>
-        </div>
-
-        {knownEmail ? null : (
-          <Field
-            label="Email"
-            type="email"
-            autoComplete="username"
-            required
-            disabled={busy}
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        )}
-
-        <Field
-          label="Master password"
-          type="password"
-          autoComplete="current-password"
-          required
-          autoFocus
-          secret
-          disabled={busy}
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          error={error ?? undefined}
-        />
-
-        {/* Argon2id at 64 MiB takes about a second. The readout says what that
-            second is for, in the same face the key itself is shown in. */}
-        {busy ? (
-          <CipherReadout label="Deriving your key on this device…" />
-        ) : (
-          <Button type="submit" size="lg">
-            Unlock vault
-          </Button>
-        )}
-      </form>
-    </Shell>
   );
 }
 
@@ -828,7 +753,7 @@ function GeneratorTab() {
 
 /** Everything that configures the extension, in one place rather than wedged
  *  into the bottom of the item list. */
-function SettingsTab({ email, onLocked }: { email: string | null; onLocked: () => void }) {
+function SettingsTab({ onLocked }: { onLocked: () => void }) {
   const [lockMinutes, setLockMinutes] = useState(15);
 
   useEffect(() => {
@@ -891,7 +816,7 @@ function SettingsTab({ email, onLocked }: { email: string | null; onLocked: () =
             </SettingsRow>
           </SettingsGroup>
 
-          <SettingsGroup title="Account" description={email ?? undefined}>
+          <SettingsGroup title="Account">
             <SettingsRow label="Open full vault" hint="Folders, trash and everything else">
               <Button variant="outline" size="sm" onClick={() => void popOut("/vault")}>
                 <ExternalLink />
@@ -923,11 +848,9 @@ function SettingsTab({ email, onLocked }: { email: string | null; onLocked: () =
 
 function App() {
   const [state, setState] = useState<VaultState | "loading">("loading");
-  const [email, setEmail] = useState<string | null>(null);
   const path = usePath("/");
 
   const refresh = useCallback(async () => {
-    setEmail(await readEmail());
     setState(await vault.status());
   }, []);
 
@@ -946,10 +869,12 @@ function App() {
 
   if (state !== "unlocked") {
     return (
-      <Unlock
-        knownEmail={state === "locked" ? email : null}
-        onDone={() => setState("unlocked")}
-      />
+      <Shell>
+        <div className="grid gap-5 p-5">
+          <Wordmark size="md" />
+          <Gate state={state} onChange={refresh} />
+        </div>
+      </Shell>
     );
   }
 
@@ -959,7 +884,7 @@ function App() {
     return (
       <Editor
         path={path}
-        onLocked={() => setState("locked")}
+        onLocked={() => void refresh()}
         onBack={() => (window.location.hash = "/")}
       />
     );
@@ -967,10 +892,10 @@ function App() {
 
   if (path === "/generator") return <GeneratorTab />;
   if (path === "/settings") {
-    return <SettingsTab email={email} onLocked={() => setState("locked")} />;
+    return <SettingsTab onLocked={() => void refresh()} />;
   }
 
-  return <Vault onLocked={() => setState("locked")} />;
+  return <Vault onLocked={() => void refresh()} />;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

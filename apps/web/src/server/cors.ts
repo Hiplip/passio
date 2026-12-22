@@ -22,7 +22,6 @@ export function corsHeaders(origin: string | null): Record<string, string> {
     "Access-Control-Allow-Origin": EXTENSION_ORIGIN,
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "authorization, content-type, x-trpc-source",
-    "Access-Control-Expose-Headers": "set-auth-token",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",
   };

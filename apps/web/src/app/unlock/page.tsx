@@ -11,7 +11,7 @@ export default async function UnlockPage() {
 
   return (
     <AuthShell>
-      <UnlockForm email={session.user.email} />
+      <UnlockForm />
     </AuthShell>
   );
 }

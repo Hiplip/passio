@@ -20,7 +20,7 @@ import {
 } from "~/hooks/use-lock-timeout";
 import { authClient } from "~/server/better-auth/client";
 
-export function SettingsForm({ email }: { email: string }) {
+export function SettingsForm() {
   const router = useRouter();
   const [minutes, setMinutes] = useLockTimeout();
 
@@ -94,14 +94,7 @@ export function SettingsForm({ email }: { email: string }) {
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup
-        title="Account"
-        description="Your email cannot be changed: it is part of how your vault key is derived, so a new address would produce a different key."
-      >
-        <SettingsRow label="Signed in as">
-          <span className="secret text-muted-foreground text-[13px]">{email}</span>
-        </SettingsRow>
-
+      <SettingsGroup title="Account">
         <SettingsRow label="Sign out" hint="Ends this session and locks the vault">
           <Button
             variant="outline"

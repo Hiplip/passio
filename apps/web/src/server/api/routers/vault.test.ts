@@ -3,9 +3,11 @@ import { eq, inArray } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createCaller } from "~/server/api/root";
+import { MAX_TRIES } from "~/server/api/master-password";
 import { type createTRPCContext } from "~/server/api/trpc";
+import { auth } from "~/server/better-auth";
 import { db } from "~/server/db";
-import { user } from "~/server/db/schema";
+import { account, user, verification } from "~/server/db/schema";
 
 /**
  * These tests run against the real dev database. Every row they need is created
@@ -37,17 +39,27 @@ async function seedUser(id: string) {
     ...KEYS[id as keyof typeof KEYS],
     kdfVersion: 1,
   });
+  const { password } = await auth.$context;
+  await db.insert(account).values({
+    id: `${id}-credential`,
+    accountId: id,
+    providerId: "credential",
+    userId: id,
+    password: await password.hash(AUTH_HASH),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
 }
+
+const AUTH_HASH = "right-auth-hash-fixture";
+const WRONG = { authHash: "wrong-auth-hash-fixture" };
+const RIGHT = { authHash: AUTH_HASH };
+const triesId = (id: string) => `unlock-tries:${id}`;
+const codeOf = (error: unknown) => (error as TRPCError).code;
 
 type Context = Awaited<ReturnType<typeof createTRPCContext>>;
 type Session = NonNullable<Context["session"]>;
 
-/**
- * The session carries a copy of the user row, so a router could satisfy
- * `getKeys` from the session alone. That would be wrong — the session is a
- * snapshot and the database is the source of truth — so the session fixture
- * carries sentinel key material that must never appear in a response.
- */
 function sessionFor(id: string): Session {
   const now = new Date();
   return {
@@ -67,10 +79,7 @@ function sessionFor(id: string): Session {
       image: null,
       createdAt: now,
       updatedAt: now,
-      protectedVaultKey: "SENTINEL-session-copy-must-not-be-returned",
-      recoveryWrappedVaultKey: "SENTINEL-session-copy-must-not-be-returned",
-      recoveryVerifier: "SENTINEL-session-copy-must-not-be-returned",
-      kdfVersion: 99,
+      kdfVersion: 1,
     },
   };
 }
@@ -86,25 +95,28 @@ function callerFor(id: string | null) {
 
 afterEach(async () => {
   await db.delete(user).where(inArray(user.id, [USER_A, USER_B]));
+  await db
+    .delete(verification)
+    .where(inArray(verification.id, [triesId(USER_A), triesId(USER_B)]));
 });
 
-describe("vault.getKeys", () => {
+describe("vault.open", () => {
   it("returns the caller's wrapped vault key", async () => {
     await seedUser(USER_A);
 
-    const result = await callerFor(USER_A).vault.getKeys();
+    const result = await callerFor(USER_A).vault.open(RIGHT);
 
     expect(result.protectedVaultKey).toBe(KEYS[USER_A].protectedVaultKey);
     expect(result.kdfVersion).toBe(1);
   });
 
   it("rejects an unauthenticated caller", async () => {
-    await expect(callerFor(null).vault.getKeys()).rejects.toThrow(
+    await expect(callerFor(null).vault.open(RIGHT)).rejects.toThrow(
       /UNAUTHORIZED/,
     );
 
     const error = await callerFor(null)
-      .vault.getKeys()
+      .vault.open(RIGHT)
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(TRPCError);
     expect((error as TRPCError).code).toBe("UNAUTHORIZED");
@@ -113,7 +125,7 @@ describe("vault.getKeys", () => {
   it("never returns the recovery wrapping — that is only used by the recovery flow", async () => {
     await seedUser(USER_A);
 
-    const result = await callerFor(USER_A).vault.getKeys();
+    const result = await callerFor(USER_A).vault.open(RIGHT);
 
     expect(result).not.toHaveProperty("recoveryWrappedVaultKey");
     expect(result).not.toHaveProperty("recoveryVerifier");
@@ -131,28 +143,63 @@ describe("vault.getKeys", () => {
     await seedUser(USER_A);
     await seedUser(USER_B);
 
-    const result = await callerFor(USER_B).vault.getKeys();
+    const result = await callerFor(USER_B).vault.open(RIGHT);
 
     expect(result.protectedVaultKey).toBe(KEYS[USER_B].protectedVaultKey);
     expect(result.protectedVaultKey).not.toBe(KEYS[USER_A].protectedVaultKey);
   });
 
-  it("reads the database rather than the session copy", async () => {
+  it("gives a valid session with the wrong hash nothing", async () => {
     await seedUser(USER_A);
-
-    const result = await callerFor(USER_A).vault.getKeys();
-
-    expect(result.protectedVaultKey).not.toContain("SENTINEL");
-    expect(result.kdfVersion).toBe(1);
+    const error = await callerFor(USER_A).vault.open(WRONG).catch((e: unknown) => e);
+    expect(codeOf(error)).toBe("FORBIDDEN");
   });
 
-  it("throws NOT_FOUND when the caller has no row", async () => {
-    const error = await callerFor(USER_A)
-      .vault.getKeys()
-      .catch((caught: unknown) => caught);
+  it("stops at the limit even when every guess is sent at once", async () => {
+    await seedUser(USER_A);
+    const guesses = await Promise.all(
+      Array.from({ length: MAX_TRIES + 5 }, () =>
+        callerFor(USER_A).vault.open(WRONG).catch(codeOf),
+      ),
+    );
+    expect(guesses.filter((c) => c === "FORBIDDEN")).toHaveLength(MAX_TRIES);
+    expect(guesses.filter((c) => c === "TOO_MANY_REQUESTS")).toHaveLength(5);
 
-    expect(error).toBeInstanceOf(TRPCError);
-    expect((error as TRPCError).code).toBe("NOT_FOUND");
+    // Locked means locked: the right hash is refused too, on both doors.
+    expect(await callerFor(USER_A).vault.open(RIGHT).catch(codeOf)).toBe("TOO_MANY_REQUESTS");
+    const rewrap = { currentAuthHash: AUTH_HASH, newAuthHash: AUTH_HASH, newProtectedVaultKey: "v1.x.y" };
+    expect(await callerFor(USER_A).vault.rewrap(rewrap).catch(codeOf)).toBe("TOO_MANY_REQUESTS");
+  });
+
+  it("opens again once the window has passed", async () => {
+    await seedUser(USER_A);
+    const past = new Date(Date.now() - 1000);
+    await db.insert(verification).values({
+      id: triesId(USER_A), identifier: triesId(USER_A), value: "99",
+      expiresAt: past, createdAt: past, updatedAt: past,
+    });
+    expect((await callerFor(USER_A).vault.open(RIGHT)).kdfVersion).toBe(1);
+  });
+
+  it("forgets the wrong tries after a right one", async () => {
+    await seedUser(USER_A);
+    await callerFor(USER_A).vault.open(WRONG).catch(() => undefined);
+    await callerFor(USER_A).vault.open(RIGHT);
+    const rows = await db.select().from(verification).where(eq(verification.id, triesId(USER_A)));
+    expect(rows).toHaveLength(0);
+  });
+});
+
+describe("vault.unlockSalt", () => {
+  it("returns the stored email and no key", async () => {
+    await seedUser(USER_A);
+    expect(await callerFor(USER_A).vault.unlockSalt()).toEqual({
+      email: `${USER_A}@example.test`,
+    });
+  });
+
+  it("needs a session", async () => {
+    await expect(callerFor(null).vault.unlockSalt()).rejects.toThrow(/UNAUTHORIZED/);
   });
 });
 

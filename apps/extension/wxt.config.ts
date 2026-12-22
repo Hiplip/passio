@@ -56,6 +56,7 @@ export default defineConfig({
       "idle", // lock when the system locks
       "activeTab", // touch the current tab, only after a click
       "scripting", // inject the fill function
+      "identity", // the admin sign-in window
       "tabs", // read the active tab url for the badge
     ],
     host_permissions: ["https://passio.philipang.com/*"], // must match API_BASE in src/api.ts

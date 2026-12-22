@@ -1,7 +1,6 @@
 import "@passio/ui/styles.css";
 
 import { Button } from "@passio/ui/button";
-import { Field } from "@passio/ui/field";
 import { Toaster } from "@passio/ui/sonner";
 import { VaultDataProvider } from "@passio/vault-ui/data";
 import { EditItem } from "@passio/vault-ui/edit-item";
@@ -9,13 +8,12 @@ import { NavigationProvider } from "@passio/vault-ui/navigation";
 import { NewItem } from "@passio/vault-ui/new-item";
 import { VaultBrowser } from "@passio/vault-ui/vault-browser";
 import { Wordmark } from "@passio/ui/wordmark";
-import { CipherReadout } from "@passio/ui/cipher-readout";
 import { Lock } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
-import { readEmail, writeEmail } from "../../src/chrome-storage";
 import { vault } from "../../src/client";
+import { Gate } from "../../src/gate";
 import { useHashNavigation, usePath } from "../../src/hash-router";
 import type { VaultState } from "../../src/messages";
 import { useExtensionVaultData } from "../../src/vault-data";
@@ -42,61 +40,6 @@ function Chrome({ children, onLock }: { children: React.ReactNode; onLock?: () =
       <main className="mx-auto max-w-3xl px-5 py-8">{children}</main>
       <Toaster position="bottom-center" />
     </div>
-  );
-}
-
-function Unlock({ knownEmail, onDone }: { knownEmail: string | null; onDone: () => void }) {
-  const [email, setEmail] = useState(knownEmail ?? "");
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await vault.unlock(email, password);
-      await writeEmail(email);
-      onDone();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not unlock.");
-    } finally {
-      setBusy(false);
-      setPassword("");
-    }
-  }
-
-  return (
-    <Chrome>
-      <form onSubmit={(e) => void submit(e)} className="mx-auto grid max-w-sm gap-5">
-        <div className="grid gap-1">
-          <h1>{knownEmail ? "Welcome back" : "Sign in"}</h1>
-          <p className="text-muted-foreground text-[13px]">
-            {knownEmail ?? "Your vault is encrypted on this device."}
-          </p>
-        </div>
-        {knownEmail ? null : (
-          <Field
-            label="Email" type="email" autoComplete="username" required disabled={busy}
-            value={email} onChange={(e) => setEmail(e.target.value)}
-          />
-        )}
-        <Field
-          label="Master password" type="password" autoComplete="current-password"
-          required autoFocus secret disabled={busy} value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          error={error ?? undefined}
-        />
-        {busy ? (
-          <CipherReadout label="Deriving your key on this device…" />
-        ) : (
-          <Button type="submit" size="lg">
-            Unlock vault
-          </Button>
-        )}
-      </form>
-    </Chrome>
   );
 }
 
@@ -147,10 +90,8 @@ function Vault({ onLocked }: { onLocked: () => void }) {
 
 function App() {
   const [state, setState] = useState<VaultState | "loading">("loading");
-  const [email, setEmail] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    setEmail(await readEmail());
     setState(await vault.status());
   }, []);
 
@@ -163,12 +104,13 @@ function App() {
       </Chrome>
     );
   }
-  if (state === "unlocked") return <Vault onLocked={() => setState("locked")} />;
+  if (state === "unlocked") return <Vault onLocked={() => void refresh()} />;
   return (
-    <Unlock
-      knownEmail={state === "locked" ? email : null}
-      onDone={() => setState("unlocked")}
-    />
+    <Chrome>
+      <div className="mx-auto max-w-sm">
+        <Gate state={state} onChange={refresh} />
+      </div>
+    </Chrome>
   );
 }
 
